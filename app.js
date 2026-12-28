@@ -391,6 +391,92 @@ function toast(msg, undoRec) {
   setTimeout(() => el.classList.add('hidden'), 5000);
 }
 
+// ---------- import old Muse records ----------
+let pendingImport = null;
+const IMP_LEVEL = { small: '少', medium: '中', large: '多' };
+const IMP_COLOR = { yellow: '黃色', mustard: '芥末色', green: '綠色', brown: '啡色', orange: '橙色', black: '黑色', red: '紅色', white: '白色/灰色', grey: '白色/灰色', gray: '白色/灰色' };
+const IMP_HARD = { watery: '水狀', mushy: '糊狀', soft: '軟', formed: '成形', hard: '硬' };
+const IMP_METHOD = { forehead: '額頭', ear: '耳溫', armpit: '腋下', rectal: '肛溫' };
+function parseImport(raw) {
+  const d = raw?.data && typeof raw.data === 'object' ? raw.data : raw;
+  if (!d || !Array.isArray(d.records) || !Array.isArray(d.babies) || !d.babies.length)
+    throw new Error(lang() === 'en' ? 'Not a BB record export (babies/records missing).' : '不是 BB 紀錄匯出檔（缺少 babies/records）。');
+  return d;
+}
+function importSummary(d) {
+  const ts = d.records.map(r => r.occurredAt).filter(Number.isFinite);
+  const fmt = t => new Date(t).toLocaleDateString('zh-Hant');
+  const names = d.babies.map(b => b.name).join('、');
+  return lang() === 'en'
+    ? `Baby: ${names} · ${d.records.length} records${ts.length ? ` · ${fmt(Math.min(...ts))} – ${fmt(Math.max(...ts))}` : ''}. Import into family “${S.family.name}”?`
+    : `寶寶：${names} · 共 ${d.records.length} 條紀錄${ts.length ? ` · ${fmt(Math.min(...ts))} 至 ${fmt(Math.max(...ts))}` : ''}。匯入家庭「${S.family.name}」？`;
+}
+async function runImport(d, statusEl) {
+  const en = lang() === 'en';
+  const babyIdMap = new Map(); // source baby id -> web baby id
+  const writes = []; // [collection, docId, data]
+  for (const sb of d.babies) {
+    const existing = S.babies.find(b => b.name === sb.name && b.birthDate === sb.birthDate);
+    const id = existing?.id || `muse-baby-${sb.id}`;
+    babyIdMap.set(sb.id, id);
+    writes.push(['babies', id, {
+      id, name: sb.name, birthDate: sb.birthDate, gender: sb.gender || existing?.gender || 'girl',
+      settings: { standardMl: sb.plannedFeedMl ?? 120, standardIntervalMin: sb.feedIntervalMin ?? 240, proportional: sb.adjustFeedByAmount !== false },
+    }]);
+  }
+  const mapBaby = srcId => srcId == null ? (d.babies.length === 1 ? babyIdMap.get(d.babies[0].id) : null) : (babyIdMap.get(srcId) ?? null);
+  for (const r of d.records) {
+    const type = r.type === 'temperature' ? 'temp' : r.type;
+    const rec = { id: `muse-${r.id}`, type, babyId: type === 'pump' ? null : mapBaby(r.babyId),
+      occurredAt: r.occurredAt, note: r.note || '', createdBy: S.user.uid, createdByName: S.user.name, importedFrom: 'muse' };
+    if (r.feedType) rec.feedType = r.feedType;
+    if (r.amountMl != null) rec.amountMl = r.amountMl;
+    if (r.durationMin != null) rec.durationMin = r.durationMin;
+    if (r.amountLevel) rec.amountLevel = IMP_LEVEL[r.amountLevel] || r.amountLevel;
+    if (r.poopColor) rec.poopColor = IMP_COLOR[r.poopColor] || r.poopColor;
+    if (r.poopHardness) rec.poopHardness = IMP_HARD[r.poopHardness] || r.poopHardness;
+    if (r.weightGrams != null) rec.weightGrams = r.weightGrams;
+    if (type === 'temp') { rec.tempC = r.tempC ?? (r.tempTenths != null ? r.tempTenths / 10 : null); rec.method = IMP_METHOD[r.tempMethod] || r.method || '額頭'; }
+    if (type === 'sleep') rec.endAt = r.endAt ?? (r.durationMin ? r.occurredAt + r.durationMin * 6e4 : null);
+    writes.push(['records', rec.id, rec]);
+  }
+  const supEntries = d.supplies && typeof d.supplies === 'object'
+    ? (('formulaBrand' in d.supplies || 'formulaStage' in d.supplies || 'diaperSize' in d.supplies)
+      ? [[d.babies[0].id, d.supplies]] : Object.entries(d.supplies)) : [];
+  for (const [srcId, s] of supEntries) {
+    const bid = babyIdMap.get(isNaN(+srcId) ? srcId : +srcId) ?? babyIdMap.get(srcId);
+    if (!bid || !s || s.configured === false) continue;
+    writes.push(['supplies', bid, {
+      brand: s.formulaBrand ?? s.brand ?? 'HiPP 喜寶', stage: s.formulaStage ?? s.stage ?? 1,
+      diaperSize: s.diaperSize ?? 'S', cans: s.formulaUnopenedCans ?? s.cans ?? null,
+      openedPct: s.formulaOpenPercent ?? s.openedPct ?? 100, packs: s.diaperPacks ?? s.packs ?? null,
+      perPack: s.diapersPerPack ?? s.perPack ?? 74, loose: s.diaperPieces ?? s.loose ?? 0,
+      clothing: s.clothingSize ?? s.clothing ?? '',
+    }]);
+  }
+  for (const p of d.purchases || [])
+    writes.push(['purchases', `muse-purchase-${p.id}`, { id: `muse-purchase-${p.id}`, babyId: mapBaby(p.babyId),
+      cans: p.cans ?? 1, price: p.price ?? null, note: p.note || '', at: p.at ?? p.occurredAt ?? p.purchasedAt ?? Date.now() }]);
+  for (const h of d.heights || [])
+    writes.push(['heights', `muse-height-${h.id}`, { id: `muse-height-${h.id}`, babyId: mapBaby(h.babyId),
+      cm: h.cm ?? h.heightCm, at: h.at ?? h.occurredAt ?? h.measuredAt ?? Date.now() }]);
+  let done = 0;
+  for (let i = 0; i < writes.length; i += 400) {
+    const batch = fb.writeBatch(fb.db);
+    for (const [col, id, data] of writes.slice(i, i + 400))
+      batch.set(fb.doc(fb.db, 'families', S.family.id, col, id), data);
+    await batch.commit();
+    done += Math.min(400, writes.length - i);
+    if (statusEl) statusEl.textContent = en ? `Importing… ${done}/${writes.length}` : `匯入中… ${done}/${writes.length}`;
+  }
+  if (d.settings?.pumpIntervalMin) {
+    S.family.settings = { ...famSettings(), pumpIntervalMin: d.settings.pumpIntervalMin };
+    await store.saveFamily();
+  }
+  pref.babyId = babyIdMap.get(d.babies[0].id); savePref();
+  return { records: d.records.length, total: writes.length };
+}
+
 function menuSheet() {
   sheet(`<h3>⋮</h3>
   <div class="chips"><button class="chip ${lang() === 'zh' ? 'on' : ''}" data-act="lang" data-v="zh">繁體中文</button>
@@ -429,6 +515,17 @@ function settingsSheet() {
     : '本機示範模式無法使用推播。填寫 firebase-config.js（包括 Web Push VAPID 公開金鑰）並登入後即可啟用。'}</p>
   <button class="primary" disabled>${lang() === 'en' ? 'Enable push on this device' : '在此裝置啟用推播'}</button>
   <button class="ghost" disabled>${lang() === 'en' ? 'Send test notification' : '發送測試通知'}</button>`}
+  <h3>📥 ${lang() === 'en' ? 'Import old records' : '匯入舊紀錄'}</h3>
+  ${fb ? `<p class="muted">${lang() === 'en'
+    ? 'Choose a JSON export from the old Muse BB app. Records are written into this family; re-importing the same file will not create duplicates.'
+    : '選擇舊 Muse「BB 紀錄」匯出的 JSON 檔案，紀錄會寫入目前家庭；重複匯入同一檔案不會產生重複紀錄。'}</p>
+  <input type="file" id="import-file" accept=".json,application/json">
+  <p class="muted" id="import-status"></p>
+  <button class="primary hidden" id="import-confirm" data-act="importConfirm">${lang() === 'en' ? 'Confirm import' : '確認匯入'}</button>`
+  : `<p class="muted">${lang() === 'en'
+    ? 'Import is unavailable in local demo mode. Sign in and join a family first, then import here.'
+    : '本機示範模式無法匯入。請先登入並加入家庭，再在此匯入。'}</p>
+  <button class="primary" disabled>${lang() === 'en' ? 'Import old records' : '匯入舊紀錄'}</button>`}
   <h3>${lang() === 'en' ? 'Family' : '家庭'}</h3>
   <p class="muted">${esc(S.family.name)}${S.family.inviteCode ? ` · 邀請碼 <b>${esc(S.family.inviteCode)}</b>` : ''}<br>
   成員：${Object.values(S.family.members || {}).map(esc).join('、')}</p>
@@ -570,6 +667,20 @@ document.addEventListener('click', async e => {
       S.family.settings = { ...famSettings(), push: { enabled: $('#push-on').checked, leadMin: +chipVal('pushLead') || 15 } };
       await store.saveFamily(); toast(lang() === 'en' ? 'Push settings saved' : '已儲存推播設定'); render();
     }
+    if (act === 'importConfirm' && pendingImport) {
+      const statusEl = $('#import-status'); el.disabled = true;
+      try {
+        const res = await runImport(pendingImport, statusEl);
+        pendingImport = null;
+        if (statusEl) statusEl.textContent = lang() === 'en'
+          ? `✅ Imported ${res.records} records (${res.total} documents). Re-importing will not duplicate.`
+          : `✅ 已匯入 ${res.records} 條紀錄（共 ${res.total} 個文件）。重複匯入不會產生重複。`;
+        el.classList.add('hidden'); render();
+      } catch (err) {
+        el.disabled = false;
+        if (statusEl) statusEl.textContent = (lang() === 'en' ? 'Import failed: ' : '匯入失敗：') + err.message;
+      }
+    }
     if (act === 'enablePush') { await enablePush(); settingsSheet(); }
     if (act === 'testPush') { await testPush(); }
     if (act === 'quick') quickSheet(el.dataset.type);
@@ -626,6 +737,19 @@ document.addEventListener('click', async e => {
     if (act === 'delPurchase') { S.purchases = S.purchases.filter(p => p.id !== el.dataset.id); await store.deletePurchase(el.dataset.id); render(); }
     if (act === 'close') closeSheet();
   } catch (err) { toast('錯誤：' + err.message); }
+});
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'import-file') return;
+  const statusEl = $('#import-status'), confirmBtn = $('#import-confirm');
+  pendingImport = null; confirmBtn?.classList.add('hidden');
+  const file = e.target.files?.[0]; if (!file) return;
+  try {
+    pendingImport = parseImport(JSON.parse(await file.text()));
+    if (statusEl) statusEl.textContent = importSummary(pendingImport);
+    confirmBtn?.classList.remove('hidden');
+  } catch (err) {
+    if (statusEl) statusEl.textContent = (lang() === 'en' ? 'Cannot read file: ' : '無法讀取檔案：') + err.message;
+  }
 });
 document.addEventListener('input', e => {
   const k = e.target.dataset.actInput; if (!k) return;
