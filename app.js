@@ -255,24 +255,25 @@ function recordsHtml(b) {
   const groups = {};
   recs.forEach(r => { const k = new Date(r.occurredAt).toLocaleDateString(lang() === 'en' ? 'en-GB' : 'zh-Hant'); (groups[k] ||= []).push(r); });
   const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d; });
-  const chartType = ['milk', 'pee', 'poop'].includes(pref.chartType) ? pref.chartType : 'milk';
-  const dayRecs = (type, d) => babyRecords(b.id).filter(r => r.type === type && dayKey(r.occurredAt) === dayKey(d));
-  const chartVal = d => chartType === 'milk' ? dayRecs('milk', d).reduce((s, r) => s + (r.amountMl || 0), 0) : dayRecs(chartType, d).length;
+  // 圖表跟隨上方篩選 chips：全部→奶量；餵奶/泵奶→每日 ml；其餘→每日次數
+  const chartType = S.filter === 'all' ? 'milk' : S.filter;
+  const dayRecs = (type, d) => (type === 'pump' ? S.records : babyRecords(b.id)).filter(r => r.type === type && dayKey(r.occurredAt) === dayKey(d));
+  const chartMl = chartType === 'milk' || chartType === 'pump';
+  const chartVal = d => chartMl ? dayRecs(chartType, d).reduce((s, r) => s + (r.amountMl || 0), 0) : dayRecs(chartType, d).length;
   const chartMax = Math.max(1, ...last7.map(chartVal));
+  const chartLabel = t(chartType === 'medicine' ? 'med' : chartType);
   const chartTitle = chartType === 'milk' ? (lang() === 'en' ? 'Milk last 7 days (ml)' : '近 7 日奶量 (ml)')
-    : chartType === 'pee' ? (lang() === 'en' ? 'Pee last 7 days (count)' : '近 7 日尿尿（次）')
-    : (lang() === 'en' ? 'Poop last 7 days (count)' : '近 7 日便便（次）');
-  const chartTabs = `<div class="charttabs">${['milk', 'pee', 'poop'].map(k =>
-    `<button class="charttab t-${k} ${chartType === k ? 'on' : ''}" data-act="chartType" data-v="${k}" aria-pressed="${chartType === k}"><span class="ic">${ICON[k]}</span><span class="lb">${t(k)}</span></button>`).join('')}</div>`;
+    : lang() === 'en' ? `${chartLabel} last 7 days (${chartMl ? 'ml' : 'count'})`
+    : `近 7 日${chartLabel}${chartMl ? ' (ml)' : '（次）'}`;
   const chartSvg = `<svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = chartVal(d), h = v / chartMax * 65; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="var(--ic-${chartType})" opacity="0.75"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="var(--sub)">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="var(--sub)">${v || ''}</text>`; }).join('')}</svg>`;
   const temps = babyRecords(b.id).filter(r => r.type === 'temp' && r.occurredAt > Date.now() - 7 * 864e5).sort((a, c) => a.occurredAt - c.occurredAt);
   const tempSvg = temps.length > 1 ? `<svg viewBox="0 0 300 80" width="100%">${[38, 37.5].map(v => `<line x1="0" x2="300" y1="${80 - (v - 36) * 30}" y2="${80 - (v - 36) * 30}" stroke="${v === 38 ? '#d33' : '#fa0'}" stroke-dasharray="4"/><text x="2" y="${76 - (v - 36) * 30}" font-size="9" fill="#999">${v}</text>`).join('')}
     <polyline fill="none" stroke="#e86a5e" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${80 - (r.tempC - 36) * 30}`).join(' ')}"/></svg>` : '';
+  const tempMain = chartType === 'temp' && tempSvg;
   return `<div class="chips">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (lang() === 'en' ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
-  ${chartTabs}
-  <h3>${chartTitle}</h3>
-  ${chartSvg}
-  ${tempSvg ? `<h3>${lang() === 'en' ? 'Temperature 7 days' : '近 7 日體溫'}</h3>${tempSvg}` : ''}
+  <h3>${tempMain ? (lang() === 'en' ? 'Temperature last 7 days' : '近 7 日體溫') : chartTitle}</h3>
+  ${tempMain ? tempSvg : chartSvg}
+  ${tempSvg && !tempMain ? `<h3>${lang() === 'en' ? 'Temperature 7 days' : '近 7 日體溫'}</h3>${tempSvg}` : ''}
   ${Object.entries(groups).map(([d, rs]) => `<h3>${d}</h3>${rs.map(recRow).join('')}`).join('') || '<p class="muted">—</p>'}`;
 }
 function calcHtml(b) {
@@ -662,7 +663,6 @@ document.addEventListener('click', async e => {
     if (act === 'logout') return fb.signOut(fb.auth);
     if (act === 'tab') { S.tab = el.dataset.tab; render(); }
     if (act === 'filter') { S.filter = el.dataset.f; render(); }
-    if (act === 'chartType') { pref.chartType = el.dataset.v; savePref(); render(); }
     if (act === 'ageToggle') { pref.ageDays = !pref.ageDays; savePref(); render(); }
     if (act === 'switcher') switcherSheet();
     if (act === 'pickBaby') { pref.babyId = el.dataset.id; savePref(); closeSheet(); render(); }
