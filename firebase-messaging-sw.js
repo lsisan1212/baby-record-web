@@ -6,12 +6,12 @@ importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js
 importScripts('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js');
 
 firebase.initializeApp({
-  apiKey: 'PLACEHOLDER',
-  authDomain: 'PLACEHOLDER.firebaseapp.com',
-  projectId: 'PLACEHOLDER',
-  storageBucket: 'PLACEHOLDER.appspot.com',
-  messagingSenderId: 'PLACEHOLDER',
-  appId: 'PLACEHOLDER',
+  apiKey: 'AIzaSyB355Ky5opZZqlFes1zvsVPTDh_iHg0B5U',
+  authDomain: 'baby-record-9a8db.firebaseapp.com',
+  projectId: 'baby-record-9a8db',
+  storageBucket: 'baby-record-9a8db.firebasestorage.app',
+  messagingSenderId: '764540633571',
+  appId: '1:764540633571:web:19fb5423df49d426dd60d6',
 });
 
 const messaging = firebase.messaging();
