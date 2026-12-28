@@ -8,8 +8,8 @@ const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getM
 const isToday = t => dayKey(t) === dayKey(Date.now());
 
 const L = {
-  zh: { home: '首頁', records: '紀錄', calc: '計算', supplies: '物資', nextFeed: '下次餵奶', nextPump: '下次泵奶', overdue: '已過時', in: '還有', milk: '餵奶', pee: '小便', poop: '大便', sleep: '睡眠', ad: 'AD', med: '藥物', pump: '泵奶', weight: '體重', temp: '體溫', settings: '設定', save: '儲存', cancel: '取消', del: '刪除', undo: '復原', today: '今日', demo: '本機示範模式：資料只存在此裝置。填寫 firebase-config.js 後可登入並與家人共用。', fever: '發燒', watch: '留意', girl: '女', boy: '男' },
-  en: { home: 'Home', records: 'Records', calc: 'Calc', supplies: 'Supplies', nextFeed: 'Next feed', nextPump: 'Next pump', overdue: 'overdue', in: 'in', milk: 'Feed', pee: 'Pee', poop: 'Poop', sleep: 'Sleep', ad: 'AD', med: 'Medicine', pump: 'Pump', weight: 'Weight', temp: 'Temp', settings: 'Settings', save: 'Save', cancel: 'Cancel', del: 'Delete', undo: 'Undo', today: 'Today', demo: 'Local demo mode: data stays on this device. Fill in firebase-config.js to sign in and share with family.', fever: 'Fever', watch: 'Watch', girl: 'Girl', boy: 'Boy' },
+  zh: { home: '首頁', records: '紀錄', calc: '計算', supplies: '物資', nextFeed: '下次餵奶', nextPump: '媽媽下次泵奶', overdue: '已過時', in: '還有', milk: '餵奶', pee: '尿尿', poop: '便便', sleep: '瞓覺', ad: 'AD', med: '藥物', pump: '泵奶', weight: '體重', temp: '體溫', settings: '設定', save: '儲存', cancel: '取消', del: '刪除', undo: '復原', today: '今日', demo: '本機示範模式：資料只存在此裝置。填寫 firebase-config.js 後可登入並與家人共用。', fever: '發燒', watch: '留意', girl: '女仔', boy: '男仔' },
+  en: { home: 'Home', records: 'Records', calc: 'Calc', supplies: 'Supplies', nextFeed: 'Next feed', nextPump: "Mum's next pump", overdue: 'overdue', in: 'in', milk: 'Feed', pee: 'Pee', poop: 'Poop', sleep: 'Sleep', ad: 'AD', med: 'Medicine', pump: 'Pump', weight: 'Weight', temp: 'Temp', settings: 'Settings', save: 'Save', cancel: 'Cancel', del: 'Delete', undo: 'Undo', today: 'Today', demo: 'Local demo mode: data stays on this device. Fill in firebase-config.js to sign in and share with family.', fever: 'Fever', watch: 'Watch', girl: 'Girl', boy: 'Boy' },
 };
 const pref = JSON.parse(localStorage.getItem('bb-pref') || '{}');
 const lang = () => pref.lang || 'zh';
@@ -136,13 +136,24 @@ async function familyAction(act) {
 }
 
 // ---------- record helpers ----------
-const ICON = { milk: '🍼', pee: '💧', poop: '💩', sleep: '😴', ad: '💊', medicine: '🧴', pump: '🤱', weight: '⚖️', temp: '🌡️' };
+const svgIcon = p => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+const ICON = {
+  milk: svgIcon('<path d="M10.5 3h3M10.5 3c0 2-1.5 2.6-1.5 4.5V19a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2V7.5C15 5.6 13.5 5 13.5 3"/><path d="M9 12h6M9 16h4"/>'),
+  pee: svgIcon('<path d="M12 3.5c2.8 3.6 5 6.6 5 9.5a5 5 0 1 1-10 0c0-2.9 2.2-5.9 5-9.5z"/>'),
+  poop: svgIcon('<path d="M12 4a2.2 2.2 0 0 1 2.2 2.2c2.6.3 4.3 2 4.3 4.1 1.7.7 2.5 2 2.5 3.7A4.5 4.5 0 0 1 16.5 19h-9A4.5 4.5 0 0 1 3 14c0-1.7.8-3 2.5-3.7C5.5 8.2 7.2 6.5 9.8 6.2A2.2 2.2 0 0 1 12 4z"/><path d="M5.5 14h13"/>'),
+  sleep: svgIcon('<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>'),
+  ad: svgIcon('<rect x="3.5" y="8.5" width="17" height="7" rx="3.5" transform="rotate(-30 12 12)"/><path d="M10.2 8.3l3.6 7.4"/>'),
+  medicine: svgIcon('<path d="M14 4l6 6M17.5 2.8l3.7 3.7M15.5 5.5L8 13l3 3 7.5-7.5M8 13l-2.6 5.4L11 16M5.8 18.2L3.5 20.5M10.5 10.5l2 2"/>'),
+  pump: svgIcon('<path d="M4 5h9l-2.5 5H8z"/><path d="M13 5c3.2 0 5.5 2.2 5.5 5.5V14"/><path d="M9.5 10v3M8 13h4v6a2 2 0 0 1-2 2 2 2 0 0 1-2-2zM7 21h6"/>'),
+  weight: svgIcon('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.6 10.5a4 4 0 0 1 6.8 0"/><path d="M12 10.2l1.9-2"/>'),
+  temp: svgIcon('<path d="M10 4a2 2 0 0 1 4 0v9.3a4.5 4.5 0 1 1-4 0z"/><circle cx="12" cy="17.5" r="1.6"/><path d="M12 15.9V8"/>'),
+};
 function recDesc(r) {
   switch (r.type) {
     case 'milk': return r.feedType === 'direct' ? `親餵 ${r.durationMin || ''} 分鐘 ${esc(r.note || '')}` : `${r.feedType === 'formula' ? '配方奶' : '母乳'} ${r.amountMl} ml`;
-    case 'pee': return `小便 · ${r.amountLevel || ''}`;
-    case 'poop': return `大便 · ${r.amountLevel || ''} ${r.poopColor || ''} ${r.poopHardness || ''}`;
-    case 'sleep': return r.endAt ? `睡眠 ${fmtDur((r.endAt - r.occurredAt) / 6e4)}` : '睡眠中…';
+    case 'pee': return `尿尿 · ${r.amountLevel || ''}`;
+    case 'poop': return `便便 · ${r.amountLevel || ''} ${r.poopColor || ''} ${r.poopHardness || ''}`;
+    case 'sleep': return r.endAt ? `瞓覺 ${fmtDur((r.endAt - r.occurredAt) / 6e4)}` : '瞓覺中…';
     case 'ad': return '維他命 AD';
     case 'medicine': return esc(r.note || '藥物');
     case 'pump': return `泵奶 ${r.amountMl || ''} ml`;
@@ -151,7 +162,7 @@ function recDesc(r) {
     default: return r.type;
   }
 }
-const recRow = r => `<button class="row" data-act="editRec" data-id="${r.id}"><span>${ICON[r.type] || ''}</span>
+const recRow = r => `<button class="row" data-act="editRec" data-id="${r.id}"><span class="ric t-${r.type}">${ICON[r.type] || ''}</span>
   <span><span class="t">${recDesc(r)}</span><br><span class="d">${fmtTime(r.occurredAt)}${r.createdByName ? ' · ' + esc(r.createdByName) : ''}</span></span><span class="sp"></span><span class="d">›</span></button>`;
 
 function todayStats(b) {
@@ -167,7 +178,7 @@ function todayStats(b) {
     milk: milk.length ? `${milk.length} 次 · ${milk.reduce((s, r) => s + (r.amountMl || 0), 0)} ml` : '',
     pee: sum(r => r.type === 'pee').length ? `${sum(r => r.type === 'pee').length} 次` : '',
     poop: sum(r => r.type === 'poop').length ? `${sum(r => r.type === 'poop').length} 次` : '',
-    sleep: sleepMin ? fmtDur(sleepMin) : (sleeping(b) ? '睡眠中' : ''),
+    sleep: sleepMin ? fmtDur(sleepMin) : (sleeping(b) ? '瞓覺中' : ''),
     ad: ad ? fmtTime(ad.occurredAt) : '', adDone: !!ad,
     med: sum(r => r.type === 'medicine').length ? `${sum(r => r.type === 'medicine').length} 次` : '',
     pump: pump.length ? `${pump.length} 次 · ${pump.reduce((s, r) => s + (r.amountMl || 0), 0)} ml` : '',
@@ -200,12 +211,12 @@ function render() {
   </header>
   <main>${S.tab === 'home' ? homeHtml(b) : S.tab === 'records' ? recordsHtml(b) : S.tab === 'calc' ? calcHtml(b) : suppliesHtml(b)}</main>
   <nav class="tabs">${[['home', '🏠'], ['records', '📋'], ['calc', '🧮'], ['supplies', '🧺']].map(([k, ic]) =>
-    `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${ic} ${t(k)}${k === 'supplies' && supAlert ? '<span class="badge">!</span>' : ''}</button>`).join('')}</nav>`;
+    `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><span class="tic">${ic}</span><span class="tlb">${t(k)}</span>${k === 'supplies' && supAlert ? '<span class="badge">!</span>' : ''}</button>`).join('')}</nav>`;
 }
-function countdownCard(label, nf, line) {
-  if (!nf) return `<div class="card"><div class="sub">${label}</div><div class="big">—</div></div>`;
+function countdownCard(label, nf, line, type) {
+  if (!nf) return `<div class="card count"><div class="clabel"><span class="ric t-${type}">${ICON[type] || ''}</span>${label}</div><div class="big">—</div></div>`;
   const diff = (nf.dueAt - Date.now()) / 6e4;
-  return `<div class="card"><div class="sub">${label}</div>
+  return `<div class="card count"><div class="clabel"><span class="ric t-${type}">${ICON[type] || ''}</span>${label}</div>
     <div class="big ${diff < 0 ? 'overdue' : ''}">${fmtTime(nf.dueAt)}</div>
     <div class="sub ${diff < 0 ? 'overdue' : ''}">${diff < 0 ? t('overdue') + ' ' + fmtDur(diff) : t('in') + ' ' + fmtDur(diff)}</div>
     ${line ? `<div class="sub">${line}</div>` : ''}</div>`;
@@ -222,11 +233,17 @@ function homeHtml(b) {
   const today = babyRecords(b.id).concat(S.records.filter(r => r.type === 'pump'))
     .filter(r => isToday(r.occurredAt)).sort((a, c) => c.occurredAt - a.occurredAt);
   return `<div class="cards">
-    ${countdownCard(t('nextFeed'), nf, feedLine(nf, lang()))}
-    ${countdownCard(t('nextPump'), np, np ? (lang() === 'en' ? `${(Math.round(np.elapsedH * 10) / 10)}h ago` : `已過 ${Math.round(np.elapsedH * 10) / 10} 小時`) : '')}
+    ${countdownCard(t('nextFeed'), nf, feedLine(nf, lang()), 'milk')}
+    ${countdownCard(t('nextPump'), np, np ? (lang() === 'en' ? `${(Math.round(np.elapsedH * 10) / 10)}h ago` : `已過 ${Math.round(np.elapsedH * 10) / 10} 小時`) : '', 'pump')}
+  </div>
+  <div class="card alarmcard">
+    <span class="alarm-ic">🔔</span>
+    <span class="alarm-tx"><span class="t">${lang() === 'en' ? 'Alarm' : '鬧鐘提醒'}</span><br><span class="d">${lang() === 'en' ? 'Rings while the app is open' : 'App 開啟時夠鐘響鈴'}</span></span>
+    <button class="chip" data-act="alarmTest">${lang() === 'en' ? 'Test ring' : '測試鈴聲'}</button>
+    <button class="switch ${pref.alarm !== false ? 'on' : ''}" data-act="alarmToggle" role="switch" aria-checked="${pref.alarm !== false}" aria-label="${lang() === 'en' ? 'Alarm' : '鬧鐘提醒'}"><span class="knob"></span></button>
   </div>
   <div class="grid">${btns.map(([k, s, done, fever]) =>
-    `<button class="qbtn ${done ? 'done' : ''} ${fever ? 'fever' : ''}" data-act="quick" data-type="${k}">
+    `<button class="qbtn t-${k} ${done ? 'done' : ''} ${fever ? 'fever' : ''}" data-act="quick" data-type="${k}">
      <div class="ic">${ICON[k]}${k === 'sleep' && sound.playing ? ' 🎵' : ''}</div><div class="lb">${t(k === 'medicine' ? 'med' : k)}</div><div class="st">${s || ''}</div></button>`).join('')}
   </div>
   <h3>${t('today')}</h3>${today.length ? today.map(recRow).join('') : `<p class="muted">—</p>`}`;
@@ -242,10 +259,10 @@ function recordsHtml(b) {
   const maxMilk = Math.max(1, ...last7.map(milkDay));
   const temps = babyRecords(b.id).filter(r => r.type === 'temp' && r.occurredAt > Date.now() - 7 * 864e5).sort((a, c) => a.occurredAt - c.occurredAt);
   const tempSvg = temps.length > 1 ? `<svg viewBox="0 0 300 80" width="100%">${[38, 37.5].map(v => `<line x1="0" x2="300" y1="${80 - (v - 36) * 30}" y2="${80 - (v - 36) * 30}" stroke="${v === 38 ? '#d33' : '#fa0'}" stroke-dasharray="4"/><text x="2" y="${76 - (v - 36) * 30}" font-size="9" fill="#999">${v}</text>`).join('')}
-    <polyline fill="none" stroke="#e2607f" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${80 - (r.tempC - 36) * 30}`).join(' ')}"/></svg>` : '';
+    <polyline fill="none" stroke="#e86a5e" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${80 - (r.tempC - 36) * 30}`).join(' ')}"/></svg>` : '';
   return `<div class="chips">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (lang() === 'en' ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
   <h3>${lang() === 'en' ? 'Milk last 7 days (ml)' : '近 7 日奶量 (ml)'}</h3>
-  <svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = milkDay(d), h = v / maxMilk * 65; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="#f7a8b8"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="#999">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="#888">${v || ''}</text>`; }).join('')}</svg>
+  <svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = milkDay(d), h = v / maxMilk * 65; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="#f2a49b"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="#999">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="#888">${v || ''}</text>`; }).join('')}</svg>
   ${tempSvg ? `<h3>${lang() === 'en' ? 'Temperature 7 days' : '近 7 日體溫'}</h3>${tempSvg}` : ''}
   ${Object.entries(groups).map(([d, rs]) => `<h3>${d}</h3>${rs.map(recRow).join('')}`).join('') || '<p class="muted">—</p>'}`;
 }
@@ -348,10 +365,10 @@ function quickSheet(type, existing) {
     <label>硬度</label>${chips('poopHardness', ['水狀', '糊狀', '軟', '成形', '硬'], r.poopHardness || last('poopHardness') || '糊狀')}`;
   else if (type === 'sleep') {
     const cur = sleeping(b);
-    body = cur && !existing ? `<p>睡眠中，自 ${fmtTime(cur.occurredAt)}（${fmtDur((Date.now() - cur.occurredAt) / 6e4)}）</p>
-      <button class="primary" data-act="wake" data-id="${cur.id}">醒了，結束睡眠</button>` : `
-      <button class="primary" data-act="sleepStart">開始睡眠</button>
-      <button class="ghost" data-act="sleepStartMusic">開始睡眠 + 音樂</button>`;
+    body = cur && !existing ? `<p>瞓覺中，自 ${fmtTime(cur.occurredAt)}（${fmtDur((Date.now() - cur.occurredAt) / 6e4)}）</p>
+      <button class="primary" data-act="wake" data-id="${cur.id}">醒了，結束瞓覺</button>` : `
+      <button class="primary" data-act="sleepStart">開始瞓覺</button>
+      <button class="ghost" data-act="sleepStartMusic">開始瞓覺 + 音樂</button>`;
     body += soundHtml();
   }
   else if (type === 'medicine') body = `<label>藥物名稱</label><input id="f-note" value="${esc(r.note || '乳糖酶')}">`;
@@ -360,7 +377,7 @@ function quickSheet(type, existing) {
   else if (type === 'temp') body = `<label>體溫 °C</label><input id="f-temp" type="number" step="0.1" min="34" max="43" inputmode="decimal" value="${r.tempC || '36.8'}">
     <label>量度方式</label>${chips('method', ['額頭', '耳溫', '腋下', '肛溫'], r.method || '額頭')}
     <p class="muted">≥38.0°C 為發燒；3 個月以下嬰兒發燒應盡快求醫。本紀錄不能代替診斷。</p>`;
-  sheet(`<h3>${ICON[type]} ${t(type === 'medicine' ? 'med' : type)}</h3>${body}
+  sheet(`<h3><span class="ric t-${type}">${ICON[type]}</span> ${t(type === 'medicine' ? 'med' : type)}</h3>${body}
     ${type === 'sleep' && !existing ? '' : `<label>時間</label><input id="f-at" type="datetime-local" value="${dtLocal(r.occurredAt)}">
     <button class="primary" data-act="saveRec" data-type="${type}" data-id="${r.id || ''}">${t('save')}</button>`}
     ${existing ? `<button class="danger" data-act="deleteRec" data-id="${r.id}">${t('del')}</button>` : ''}
@@ -657,6 +674,7 @@ document.addEventListener('click', async e => {
     if (act === 'settings') settingsSheet();
     if (act === 'importJump') { settingsSheet(); setTimeout(() => document.getElementById('import-head')?.scrollIntoView({ behavior: 'smooth' }), 50); }
     if (act === 'alarmTest') ringOnce();
+    if (act === 'alarmToggle') { pref.alarm = pref.alarm === false; savePref(); render(); }
     if (act === 'alarmStop') { alarmState.snoozeUntil = Date.now() + 5 * 6e4; checkAlarm(); }
     if (act === 'alarmSnooze') { alarmState.snoozeUntil = Date.now() + (+el.dataset.m) * 6e4; checkAlarm(); }
     if (act === 'saveSettings') {
