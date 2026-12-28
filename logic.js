@@ -1,0 +1,102 @@
+// Pure logic shared by the web app, tests and the push reminder script.
+export const FEED_CAP_MIN = 240;   // adjusted interval never exceeds 4h
+export const FEED_FLOOR_MIN = 90;  // ...and never below 1.5h
+export const MERGE_WINDOW_MIN = 30;
+
+const ts = r => (typeof r.occurredAt === 'number' ? r.occurredAt : Date.parse(r.occurredAt));
+export const isFeed = r => r.type === 'milk';
+export const isBottled = r => r.type === 'milk' && r.feedType !== 'direct' && r.amountMl > 0;
+
+/** Age from birth date (yyyy-mm-dd) at `now`: {months, days, totalDays}. */
+export function ageOf(birthDate, now = Date.now()) {
+  const b = new Date(birthDate + 'T00:00:00');
+  const n = new Date(now); n.setHours(0, 0, 0, 0);
+  const totalDays = Math.max(0, Math.round((n - b) / 864e5));
+  let months = (n.getFullYear() - b.getFullYear()) * 12 + n.getMonth() - b.getMonth();
+  let anchor = new Date(b); anchor.setMonth(anchor.getMonth() + months);
+  if (anchor > n) { months--; anchor = new Date(b); anchor.setMonth(anchor.getMonth() + months); }
+  return { months, days: Math.round((n - anchor) / 864e5), totalDays };
+}
+
+/**
+ * Next feeding for one baby.
+ * settings: {standardMl=120, standardIntervalMin=240, proportional=true}
+ * Returns {dueAt, intervalMin, percent|null, lastFeedAt, elapsedH} or null.
+ * percent is vs standard amount; null for direct feed / proportional off.
+ */
+export function nextFeed(records, settings = {}, now = Date.now()) {
+  const stdMl = settings.standardMl || 120;
+  const stdMin = settings.standardIntervalMin || 240;
+  const feeds = records.filter(isFeed).sort((a, b) => ts(b) - ts(a));
+  if (!feeds.length) return null;
+  const last = feeds[0], lastAt = ts(last);
+  let intervalMin = stdMin, percent = null;
+  if (settings.proportional !== false && isBottled(last)) {
+    // merge bottled feeds within 30 min of each other (chain), direct breaks it
+    let total = last.amountMl, cursor = lastAt;
+    for (let i = 1; i < feeds.length; i++) {
+      const r = feeds[i];
+      if (cursor - ts(r) > MERGE_WINDOW_MIN * 6e4) break;
+      if (!isBottled(r)) break;
+      total += r.amountMl; cursor = ts(r);
+    }
+    percent = Math.round((total / stdMl - 1) * 100);
+    intervalMin = Math.min(FEED_CAP_MIN, Math.max(FEED_FLOOR_MIN, stdMin * total / stdMl));
+  }
+  return { dueAt: lastAt + intervalMin * 6e4, intervalMin, percent, lastFeedAt: lastAt, elapsedH: (now - lastAt) / 36e5 };
+}
+
+/** Terse explanation line, e.g. "+8% · 間隔 4 小時 · 已過 0.5 小時". */
+export function feedLine(nf, lang = 'zh') {
+  if (!nf) return '';
+  const h = m => (Math.round(m / 6) / 10).toString().replace(/\.0$/, '');
+  const parts = [];
+  if (nf.percent !== null) parts.push((nf.percent > 0 ? '+' : '') + nf.percent + '%');
+  parts.push(lang === 'en' ? `every ${h(nf.intervalMin)}h` : `間隔 ${h(nf.intervalMin)} 小時`);
+  parts.push(lang === 'en' ? `${h(nf.elapsedH * 60)}h ago` : `已過 ${h(nf.elapsedH * 60)} 小時`);
+  return parts.join(' · ');
+}
+
+/** Next pumping (shared): later of last pump / last direct feed + interval. */
+export function nextPump(records, intervalMin = 240, now = Date.now()) {
+  const basis = records
+    .filter(r => r.type === 'pump' || (r.type === 'milk' && r.feedType === 'direct'))
+    .sort((a, b) => ts(b) - ts(a))[0];
+  if (!basis) return null;
+  const at = ts(basis);
+  return { dueAt: at + intervalMin * 6e4, intervalMin, basisAt: at, basisType: basis.type === 'pump' ? 'pump' : 'direct', elapsedH: (now - at) / 36e5 };
+}
+
+/** Suggested daily amount: 150–200 ml/kg/day, capped ~960 ml. Reference only. */
+export function suggested(weightKg, ageMonths) {
+  if (!weightKg) return null;
+  const perKg = ageMonths < 3 ? [150, 200] : ageMonths < 6 ? [140, 180] : [120, 160];
+  const lo = Math.min(960, Math.round(weightKg * perKg[0] / 10) * 10);
+  const hi = Math.min(960, Math.round(weightKg * perKg[1] / 10) * 10);
+  const mid = Math.round((lo + hi) / 2 / 10) * 10;
+  return { dailyLo: lo, dailyHi: hi, dailyMid: mid };
+}
+
+/** Per-feed calculator: given ml/feed and daily target -> feeds/day, interval. */
+export function perFeedPlan(mlPerFeed, dailyMid) {
+  if (!mlPerFeed || !dailyMid) return null;
+  const feeds = dailyMid / mlPerFeed;
+  return { feedsPerDay: Math.round(feeds * 10) / 10, intervalH: Math.round(24 / feeds * 10) / 10, dailyMl: Math.round(mlPerFeed * Math.round(feeds)) };
+}
+
+export function tempFlag(c) { return c >= 38 ? 'fever' : c >= 37.5 ? 'watch' : 'ok'; }
+
+/** Formula stage by age in months (HiPP reference). */
+export function formulaStage(months) { return months < 6 ? 1 : months < 10 ? 2 : 3; }
+/** Diaper size by weight kg. */
+export function diaperSize(kg) {
+  if (!kg) return 'S';
+  return kg < 5 ? 'NB/S' : kg < 8 ? 'S' : kg < 11 ? 'M' : kg < 14 ? 'L' : 'XL';
+}
+/** Clothing size by age months (height cm takes precedence when given). */
+export function clothingSize(months, heightCm) {
+  const table = [[3, '0–3M', 62], [6, '3–6M', 68], [9, '6–9M', 74], [12, '9–12M', 80], [18, '12–18M', 86], [24, '18–24M', 92]];
+  if (heightCm) { for (const [, s, h] of table) if (heightCm <= h) return s; return '18–24M+'; }
+  for (const [m, s] of table) if (months < m) return s;
+  return '18–24M+';
+}

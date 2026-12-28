@@ -1,0 +1,49 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isMember(familyId) {
+      return signedIn() &&
+        request.auth.uid in get(/databases/$(database)/documents/families/$(familyId)).data.memberIds;
+    }
+
+    // Own profile only.
+    match /users/{uid} {
+      allow read, write: if signedIn() && request.auth.uid == uid;
+    }
+
+    // Invite code -> familyId lookup for signed-in users (codes are unguessable enough for family use).
+    match /inviteCodes/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn();
+      allow update, delete: if false;
+    }
+
+    match /families/{familyId} {
+      allow create: if signedIn() && request.auth.uid in request.resource.data.memberIds;
+      allow read: if isMember(familyId);
+      // Members may edit; a non-member may only add themselves (join via invite code).
+      allow update: if isMember(familyId) ||
+        (signedIn() &&
+         request.resource.data.memberIds.hasAll(resource.data.memberIds) &&
+         request.resource.data.memberIds.size() == resource.data.memberIds.size() + 1 &&
+         request.auth.uid in request.resource.data.memberIds);
+      allow delete: if false;
+
+      match /{sub}/{docId} {
+        allow read, write: if isMember(familyId) &&
+          sub in ['babies', 'records', 'supplies', 'purchases', 'heights'];
+      }
+      // Push device tokens: a member manages only their own devices.
+      match /devices/{deviceId} {
+        allow read: if isMember(familyId) && resource.data.uid == request.auth.uid;
+        allow create, update: if isMember(familyId) && request.resource.data.uid == request.auth.uid;
+        allow delete: if isMember(familyId) && resource.data.uid == request.auth.uid;
+      }
+      // Reminder dedupe log: server (Admin SDK) only, no client access.
+      match /sentReminders/{docId} {
+        allow read, write: if false;
+      }
+    }
+  }
+}

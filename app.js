@@ -1,0 +1,686 @@
+import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize } from './logic.js';
+import { firebaseConfig, vapidKey, isConfigured, isPushConfigured } from './firebase-config.js';
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+const isToday = t => dayKey(t) === dayKey(Date.now());
+
+const L = {
+  zh: { home: '首頁', records: '紀錄', calc: '計算', supplies: '物資', nextFeed: '下次餵奶', nextPump: '下次泵奶', overdue: '已過時', in: '還有', milk: '餵奶', pee: '小便', poop: '大便', sleep: '睡眠', ad: 'AD', med: '藥物', pump: '泵奶', weight: '體重', temp: '體溫', settings: '設定', save: '儲存', cancel: '取消', del: '刪除', undo: '復原', today: '今日', demo: '本機示範模式：資料只存在此裝置。填寫 firebase-config.js 後可登入並與家人共用。', fever: '發燒', watch: '留意', girl: '女', boy: '男' },
+  en: { home: 'Home', records: 'Records', calc: 'Calc', supplies: 'Supplies', nextFeed: 'Next feed', nextPump: 'Next pump', overdue: 'overdue', in: 'in', milk: 'Feed', pee: 'Pee', poop: 'Poop', sleep: 'Sleep', ad: 'AD', med: 'Medicine', pump: 'Pump', weight: 'Weight', temp: 'Temp', settings: 'Settings', save: 'Save', cancel: 'Cancel', del: 'Delete', undo: 'Undo', today: 'Today', demo: 'Local demo mode: data stays on this device. Fill in firebase-config.js to sign in and share with family.', fever: 'Fever', watch: 'Watch', girl: 'Girl', boy: 'Boy' },
+};
+const pref = JSON.parse(localStorage.getItem('bb-pref') || '{}');
+const lang = () => pref.lang || 'zh';
+const t = k => L[lang()][k] || k;
+const savePref = () => localStorage.setItem('bb-pref', JSON.stringify(pref));
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  if (pref.h12) { let h = d.getHours(); const ap = lang() === 'en' ? (h < 12 ? 'AM' : 'PM') : (h < 12 ? '上午' : '下午'); h = h % 12 || 12; return `${ap} ${h}:${String(d.getMinutes()).padStart(2, '0')}`; }
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+const fmtDur = min => { min = Math.round(Math.abs(min)); const h = Math.floor(min / 60), m = min % 60; return lang() === 'en' ? (h ? `${h}h${m ? ' ' + m + 'm' : ''}` : `${m}m`) : (h ? `${h} 小時${m ? ' ' + m + ' 分' : ''}` : `${m} 分鐘`); };
+
+// ---------- state ----------
+let S = { user: null, family: null, babies: [], records: [], supplies: {}, purchases: [], heights: [], tab: 'home', filter: 'all', calcMl: null };
+let fb = null; // firebase handles when configured
+const baby = () => S.babies.find(b => b.id === pref.babyId) || S.babies[0];
+const famSettings = () => Object.assign({ pumpIntervalMin: 240, push: { enabled: false, leadMin: 15 } }, S.family?.settings || {});
+const babySettings = b => Object.assign({ standardMl: 120, standardIntervalMin: 240, proportional: true }, b?.settings || {});
+const babyRecords = id => S.records.filter(r => r.babyId === id);
+const latestWeight = id => { const w = babyRecords(id).filter(r => r.type === 'weight').sort((a, b) => b.occurredAt - a.occurredAt)[0]; return w ? w.weightGrams / 1000 : null; };
+
+// ---------- data layer (same interface: local | firebase) ----------
+const store = {
+  async saveRecord(r) { fb ? await fb.setDoc(fb.doc(fb.db, 'families', S.family.id, 'records', r.id), r) : localSave(); },
+  async deleteRecord(id) { fb ? await fb.deleteDoc(fb.doc(fb.db, 'families', S.family.id, 'records', id)) : localSave(); },
+  async saveBaby(b) { fb ? await fb.setDoc(fb.doc(fb.db, 'families', S.family.id, 'babies', b.id), b) : localSave(); },
+  async deleteBaby(id) { fb ? await fb.deleteDoc(fb.doc(fb.db, 'families', S.family.id, 'babies', id)) : localSave(); },
+  async saveFamily() { fb ? await fb.setDoc(fb.doc(fb.db, 'families', S.family.id), S.family, { merge: true }) : localSave(); },
+  async saveSupplies(babyId, v) { S.supplies[babyId] = v; fb ? await fb.setDoc(fb.doc(fb.db, 'families', S.family.id, 'supplies', babyId), v) : localSave(); },
+  async savePurchase(p) { fb ? await fb.setDoc(fb.doc(fb.db, 'families', S.family.id, 'purchases', p.id), p) : localSave(); },
+  async deletePurchase(id) { fb ? await fb.deleteDoc(fb.doc(fb.db, 'families', S.family.id, 'purchases', id)) : localSave(); },
+  async saveHeight(h) { fb ? await fb.setDoc(fb.doc(fb.db, 'families', S.family.id, 'heights', h.id), h) : localSave(); },
+  async deleteHeight(id) { fb ? await fb.deleteDoc(fb.doc(fb.db, 'families', S.family.id, 'heights', id)) : localSave(); },
+};
+function localSave() {
+  localStorage.setItem('bb-local', JSON.stringify({ family: S.family, babies: S.babies, records: S.records, supplies: S.supplies, purchases: S.purchases, heights: S.heights }));
+}
+function localLoad() {
+  const d = JSON.parse(localStorage.getItem('bb-local') || 'null');
+  if (d) Object.assign(S, d);
+  if (!S.family) S.family = { id: 'local', name: '我的家庭', members: { me: '我' }, settings: {} };
+  S.user = { uid: 'me', name: '我' };
+}
+
+async function initFirebase() {
+  const [appM, authM, fsM] = await Promise.all([
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js'),
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js'),
+    import('https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js'),
+  ]);
+  const app = appM.initializeApp(firebaseConfig);
+  fb = { app, auth: authM.getAuth(app), db: fsM.getFirestore(app), ...authM, ...fsM };
+  fb.onAuthStateChanged(fb.auth, async u => {
+    if (!u) { S.user = null; renderAuth(); return; }
+    const prof = await fb.getDoc(fb.doc(fb.db, 'users', u.uid));
+    S.user = { uid: u.uid, email: u.email, name: prof.exists() ? prof.data().name : u.email, familyId: prof.exists() ? prof.data().familyId : null };
+    if (S.user.familyId) listenFamily(S.user.familyId); else renderFamilySetup();
+  });
+}
+function listenFamily(fid) {
+  fb.onSnapshot(fb.doc(fb.db, 'families', fid), s => { if (s.exists()) { S.family = { id: fid, ...s.data() }; render(); } });
+  const sub = (name, fn) => fb.onSnapshot(fb.collection(fb.db, 'families', fid, name), snap => { fn(snap.docs.map(d => ({ id: d.id, ...d.data() }))); render(); });
+  sub('babies', v => S.babies = v);
+  sub('records', v => S.records = v);
+  sub('purchases', v => S.purchases = v);
+  sub('heights', v => S.heights = v);
+  fb.onSnapshot(fb.collection(fb.db, 'families', fid, 'supplies'), snap => { S.supplies = Object.fromEntries(snap.docs.map(d => [d.id, d.data()])); render(); });
+}
+
+// ---------- auth / family ----------
+function renderAuth(msg = '') {
+  $('#app').innerHTML = `<div class="auth"><h2>🍼 BB 紀錄</h2>
+  <p class="muted">登入後與家人共用同一份紀錄。</p>
+  <label>名稱（顯示於紀錄）</label><input id="a-name" autocomplete="name">
+  <label>電郵</label><input id="a-email" type="email" autocomplete="email">
+  <label>密碼</label><input id="a-pw" type="password" autocomplete="current-password">
+  <p class="warn">${esc(msg)}</p>
+  <button class="primary" data-act="login">登入</button>
+  <button class="ghost" data-act="register">註冊新帳戶</button></div>`;
+}
+function renderFamilySetup(msg = '') {
+  $('#app').innerHTML = `<div class="auth"><h2>建立或加入家庭</h2>
+  <p class="muted">你好，${esc(S.user.name)}。建立家庭後會得到邀請碼，太太註冊後輸入邀請碼即可共用同一份紀錄。</p>
+  <label>家庭名稱</label><input id="f-name" value="我們的家">
+  <button class="primary" data-act="createFamily">建立家庭</button>
+  <label>或輸入邀請碼加入</label><input id="f-code" placeholder="例如 AB12CD">
+  <button class="ghost" data-act="joinFamily">加入家庭</button>
+  <p class="warn">${esc(msg)}</p>
+  <button class="ghost" data-act="logout">登出</button></div>`;
+}
+async function authAction(act) {
+  const email = $('#a-email').value.trim(), pw = $('#a-pw').value, name = $('#a-name').value.trim();
+  try {
+    if (act === 'register') {
+      const c = await fb.createUserWithEmailAndPassword(fb.auth, email, pw);
+      await fb.setDoc(fb.doc(fb.db, 'users', c.user.uid), { name: name || email, email });
+    } else await fb.signInWithEmailAndPassword(fb.auth, email, pw);
+  } catch (e) { renderAuth(e.message); }
+}
+async function familyAction(act) {
+  try {
+    if (act === 'createFamily') {
+      const code = uid().slice(0, 6).toUpperCase();
+      const ref = await fb.addDoc(fb.collection(fb.db, 'families'), {
+        name: $('#f-name').value.trim() || '我們的家', inviteCode: code,
+        memberIds: [S.user.uid], members: { [S.user.uid]: S.user.name }, settings: {},
+      });
+      await fb.setDoc(fb.doc(fb.db, 'inviteCodes', code), { familyId: ref.id });
+      await fb.setDoc(fb.doc(fb.db, 'users', S.user.uid), { familyId: ref.id }, { merge: true });
+      S.user.familyId = ref.id; listenFamily(ref.id);
+    } else {
+      const code = $('#f-code').value.trim().toUpperCase();
+      const inv = await fb.getDoc(fb.doc(fb.db, 'inviteCodes', code));
+      if (!inv.exists()) return renderFamilySetup('邀請碼不正確。');
+      const fid = inv.data().familyId;
+      await fb.updateDoc(fb.doc(fb.db, 'families', fid), {
+        memberIds: fb.arrayUnion(S.user.uid), [`members.${S.user.uid}`]: S.user.name,
+      });
+      await fb.setDoc(fb.doc(fb.db, 'users', S.user.uid), { familyId: fid }, { merge: true });
+      S.user.familyId = fid; listenFamily(fid);
+    }
+  } catch (e) { renderFamilySetup(e.message); }
+}
+
+// ---------- record helpers ----------
+const ICON = { milk: '🍼', pee: '💧', poop: '💩', sleep: '😴', ad: '💊', medicine: '🧴', pump: '🤱', weight: '⚖️', temp: '🌡️' };
+function recDesc(r) {
+  switch (r.type) {
+    case 'milk': return r.feedType === 'direct' ? `親餵 ${r.durationMin || ''} 分鐘 ${esc(r.note || '')}` : `${r.feedType === 'formula' ? '配方奶' : '母乳'} ${r.amountMl} ml`;
+    case 'pee': return `小便 · ${r.amountLevel || ''}`;
+    case 'poop': return `大便 · ${r.amountLevel || ''} ${r.poopColor || ''} ${r.poopHardness || ''}`;
+    case 'sleep': return r.endAt ? `睡眠 ${fmtDur((r.endAt - r.occurredAt) / 6e4)}` : '睡眠中…';
+    case 'ad': return '維他命 AD';
+    case 'medicine': return esc(r.note || '藥物');
+    case 'pump': return `泵奶 ${r.amountMl || ''} ml`;
+    case 'weight': return `體重 ${(r.weightGrams / 1000).toFixed(2)} kg`;
+    case 'temp': return `體溫 ${r.tempC}°C ${r.method || ''}${tempFlag(r.tempC) === 'fever' ? ' · ' + t('fever') : tempFlag(r.tempC) === 'watch' ? ' · ' + t('watch') : ''}`;
+    default: return r.type;
+  }
+}
+const recRow = r => `<button class="row" data-act="editRec" data-id="${r.id}"><span>${ICON[r.type] || ''}</span>
+  <span><span class="t">${recDesc(r)}</span><br><span class="d">${fmtTime(r.occurredAt)}${r.createdByName ? ' · ' + esc(r.createdByName) : ''}</span></span><span class="sp"></span><span class="d">›</span></button>`;
+
+function todayStats(b) {
+  const recs = babyRecords(b.id).filter(r => isToday(r.occurredAt));
+  const sum = (fn) => recs.filter(fn);
+  const milk = sum(r => r.type === 'milk');
+  const temp = sum(r => r.type === 'temp').sort((a, c) => c.occurredAt - a.occurredAt)[0];
+  const wt = sum(r => r.type === 'weight').sort((a, c) => c.occurredAt - a.occurredAt)[0];
+  const ad = sum(r => r.type === 'ad')[0];
+  const sleepMin = sum(r => r.type === 'sleep' && r.endAt).reduce((s, r) => s + (r.endAt - r.occurredAt) / 6e4, 0);
+  const pump = S.records.filter(r => r.type === 'pump' && isToday(r.occurredAt));
+  return {
+    milk: milk.length ? `${milk.length} 次 · ${milk.reduce((s, r) => s + (r.amountMl || 0), 0)} ml` : '',
+    pee: sum(r => r.type === 'pee').length ? `${sum(r => r.type === 'pee').length} 次` : '',
+    poop: sum(r => r.type === 'poop').length ? `${sum(r => r.type === 'poop').length} 次` : '',
+    sleep: sleepMin ? fmtDur(sleepMin) : (sleeping(b) ? '睡眠中' : ''),
+    ad: ad ? fmtTime(ad.occurredAt) : '', adDone: !!ad,
+    med: sum(r => r.type === 'medicine').length ? `${sum(r => r.type === 'medicine').length} 次` : '',
+    pump: pump.length ? `${pump.length} 次 · ${pump.reduce((s, r) => s + (r.amountMl || 0), 0)} ml` : '',
+    weight: wt ? `${(wt.weightGrams / 1000).toFixed(2)} kg` : (latestWeight(b.id) ? `${latestWeight(b.id).toFixed(2)} kg` : ''), weightDone: !!wt,
+    temp: temp ? `${temp.tempC}°C` : '', tempDone: !!temp, tempFever: temp && tempFlag(temp.tempC) === 'fever',
+  };
+}
+const sleeping = b => babyRecords(b.id).find(r => r.type === 'sleep' && !r.endAt);
+
+// ---------- render ----------
+function ageText(b) {
+  const a = ageOf(b.birthDate);
+  if (pref.ageDays) return lang() === 'en' ? `${a.totalDays} days` : `${a.totalDays} 日`;
+  return lang() === 'en' ? `${a.months} mo ${a.days} d` : `${a.months} 個月 ${a.days} 日`;
+}
+function render() {
+  if (!S.family) return;
+  const b = baby();
+  if (!b) { $('#app').innerHTML = `${isConfigured ? '' : `<div class="banner">${t('demo')}</div>`}<main><h3>新增寶寶</h3>${babyForm()}</main>`; return; }
+  const wt = latestWeight(b.id);
+  const supAlert = suppliesAlert(b);
+  $('#app').innerHTML = `
+  ${isConfigured ? '' : `<div class="banner">${t('demo')}</div>`}
+  <div id="alarmbar"></div>
+  <header>
+    <button class="name" data-act="switcher">${esc(b.name)}</button>
+    <button class="meta" data-act="ageToggle">${ageText(b)} · ${b.gender === 'boy' ? '♂ ' + t('boy') : '♀ ' + t('girl')}${wt ? ` · ${wt.toFixed(2)} kg` : ''}</button>
+    <span class="sp"></span>
+    <button class="iconbtn" data-act="menu">⋮</button>
+  </header>
+  <main>${S.tab === 'home' ? homeHtml(b) : S.tab === 'records' ? recordsHtml(b) : S.tab === 'calc' ? calcHtml(b) : suppliesHtml(b)}</main>
+  <nav class="tabs">${[['home', '🏠'], ['records', '📋'], ['calc', '🧮'], ['supplies', '🧺']].map(([k, ic]) =>
+    `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}">${ic} ${t(k)}${k === 'supplies' && supAlert ? '<span class="badge">!</span>' : ''}</button>`).join('')}</nav>`;
+}
+function countdownCard(label, nf, line) {
+  if (!nf) return `<div class="card"><div class="sub">${label}</div><div class="big">—</div></div>`;
+  const diff = (nf.dueAt - Date.now()) / 6e4;
+  return `<div class="card"><div class="sub">${label}</div>
+    <div class="big ${diff < 0 ? 'overdue' : ''}">${fmtTime(nf.dueAt)}</div>
+    <div class="sub ${diff < 0 ? 'overdue' : ''}">${diff < 0 ? t('overdue') + ' ' + fmtDur(diff) : t('in') + ' ' + fmtDur(diff)}</div>
+    ${line ? `<div class="sub">${line}</div>` : ''}</div>`;
+}
+function homeHtml(b) {
+  const st = todayStats(b);
+  const nf = nextFeed(babyRecords(b.id), babySettings(b));
+  const np = nextPump(S.records, famSettings().pumpIntervalMin);
+  const btns = [
+    ['milk', st.milk], ['pee', st.pee], ['poop', st.poop],
+    ['sleep', st.sleep], ['ad', st.ad, st.adDone], ['medicine', st.med],
+    ['pump', st.pump], ['weight', st.weight, st.weightDone], ['temp', st.temp, st.tempDone, st.tempFever],
+  ];
+  const today = babyRecords(b.id).concat(S.records.filter(r => r.type === 'pump'))
+    .filter(r => isToday(r.occurredAt)).sort((a, c) => c.occurredAt - a.occurredAt);
+  return `<div class="cards">
+    ${countdownCard(t('nextFeed'), nf, feedLine(nf, lang()))}
+    ${countdownCard(t('nextPump'), np, np ? (lang() === 'en' ? `${(Math.round(np.elapsedH * 10) / 10)}h ago` : `已過 ${Math.round(np.elapsedH * 10) / 10} 小時`) : '')}
+  </div>
+  <div class="grid">${btns.map(([k, s, done, fever]) =>
+    `<button class="qbtn ${done ? 'done' : ''} ${fever ? 'fever' : ''}" data-act="quick" data-type="${k}">
+     <div class="ic">${ICON[k]}${k === 'sleep' && sound.playing ? ' 🎵' : ''}</div><div class="lb">${t(k === 'medicine' ? 'med' : k)}</div><div class="st">${s || ''}</div></button>`).join('')}
+  </div>
+  <h3>${t('today')}</h3>${today.length ? today.map(recRow).join('') : `<p class="muted">—</p>`}`;
+}
+function recordsHtml(b) {
+  const types = ['all', 'milk', 'pee', 'poop', 'sleep', 'ad', 'medicine', 'pump', 'weight', 'temp'];
+  let recs = babyRecords(b.id).concat(S.records.filter(r => r.type === 'pump')).sort((a, c) => c.occurredAt - a.occurredAt);
+  if (S.filter !== 'all') recs = recs.filter(r => r.type === S.filter);
+  const groups = {};
+  recs.forEach(r => { const k = new Date(r.occurredAt).toLocaleDateString(lang() === 'en' ? 'en-GB' : 'zh-Hant'); (groups[k] ||= []).push(r); });
+  const last7 = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - (6 - i)); return d; });
+  const milkDay = d => babyRecords(b.id).filter(r => r.type === 'milk' && dayKey(r.occurredAt) === dayKey(d)).reduce((s, r) => s + (r.amountMl || 0), 0);
+  const maxMilk = Math.max(1, ...last7.map(milkDay));
+  const temps = babyRecords(b.id).filter(r => r.type === 'temp' && r.occurredAt > Date.now() - 7 * 864e5).sort((a, c) => a.occurredAt - c.occurredAt);
+  const tempSvg = temps.length > 1 ? `<svg viewBox="0 0 300 80" width="100%">${[38, 37.5].map(v => `<line x1="0" x2="300" y1="${80 - (v - 36) * 30}" y2="${80 - (v - 36) * 30}" stroke="${v === 38 ? '#d33' : '#fa0'}" stroke-dasharray="4"/><text x="2" y="${76 - (v - 36) * 30}" font-size="9" fill="#999">${v}</text>`).join('')}
+    <polyline fill="none" stroke="#e2607f" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${80 - (r.tempC - 36) * 30}`).join(' ')}"/></svg>` : '';
+  return `<div class="chips">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (lang() === 'en' ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
+  <h3>${lang() === 'en' ? 'Milk last 7 days (ml)' : '近 7 日奶量 (ml)'}</h3>
+  <svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = milkDay(d), h = v / maxMilk * 65; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="#f7a8b8"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="#999">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="#888">${v || ''}</text>`; }).join('')}</svg>
+  ${tempSvg ? `<h3>${lang() === 'en' ? 'Temperature 7 days' : '近 7 日體溫'}</h3>${tempSvg}` : ''}
+  ${Object.entries(groups).map(([d, rs]) => `<h3>${d}</h3>${rs.map(recRow).join('')}`).join('') || '<p class="muted">—</p>'}`;
+}
+function calcHtml(b) {
+  const wt = latestWeight(b.id), a = ageOf(b.birthDate);
+  const sug = suggested(wt, a.months);
+  if (!sug) return `<p class="muted">${lang() === 'en' ? 'Record weight first.' : '請先記錄體重。'}</p>`;
+  const todayMl = babyRecords(b.id).filter(r => r.type === 'milk' && isToday(r.occurredAt)).reduce((s, r) => s + (r.amountMl || 0), 0);
+  const ml = S.calcMl || babySettings(b).standardMl;
+  const plan = perFeedPlan(ml, sug.dailyMid);
+  const plans = [[lang() === 'en' ? 'Small & often' : '少食多餐', Math.round(ml * 0.8 / 10) * 10], [lang() === 'en' ? 'Balanced' : '均衡', ml], [lang() === 'en' ? 'Larger feeds' : '餐量較大', Math.round(ml * 1.2 / 10) * 10]];
+  return `<div class="card"><div class="sub">${lang() === 'en' ? 'Suggested daily (reference only)' : '建議每日奶量（僅供參考）'}</div>
+    <div class="big">${sug.dailyLo}–${sug.dailyHi} ml</div>
+    <div class="sub">${lang() === 'en' ? 'Today so far' : '今日已餵'} ${todayMl} ml · ${lang() === 'en' ? 'direct breastfeeding on demand; consult a doctor with concerns' : '親餵按需求；有疑慮請諮詢醫生'}</div></div>
+  <h3>${lang() === 'en' ? 'Per-feed calculator' : '每餐奶量計算'}</h3>
+  <label>${lang() === 'en' ? 'ml per feed' : '每餐 ml'}：<b>${ml}</b></label>
+  <input type="range" min="30" max="300" step="10" value="${ml}" data-act-input="calcMl">
+  <div class="card"><div class="sub">${plan.feedsPerDay} ${lang() === 'en' ? 'feeds/day' : '次/日'} · ${lang() === 'en' ? 'every' : '間隔'} ${plan.intervalH} ${lang() === 'en' ? 'h' : '小時'} · ${plan.dailyMl} ml/${lang() === 'en' ? 'day' : '日'}</div>
+  <button class="primary" data-act="applyInterval" data-min="${Math.round(plan.intervalH * 60)}">${lang() === 'en' ? 'Apply suggested interval' : '套用建議間隔'}</button></div>
+  ${plans.map(([name, m]) => { const p = perFeedPlan(m, sug.dailyMid); return `<button class="row" data-act="calcPlan" data-ml="${m}"><span class="t">${name}</span><span class="d">${m} ml × ${p.feedsPerDay} · ${p.intervalH}h</span></button>`; }).join('')}`;
+}
+
+// ---------- supplies ----------
+const supOf = b => Object.assign({ brand: 'HiPP 喜寶', stage: 1, diaperSize: 'S', cans: null, openedPct: 100, packs: null, perPack: 74, loose: 0, clothing: '' }, S.supplies[b.id] || {});
+function stockDays(b) {
+  const sup = supOf(b), last7 = babyRecords(b.id).filter(r => r.occurredAt > Date.now() - 7 * 864e5);
+  const formulaMl = last7.filter(r => r.type === 'milk' && r.feedType === 'formula').reduce((s, r) => s + (r.amountMl || 0), 0);
+  const powderPerDay = formulaMl * 0.13 / 7; // ~13g per 100ml
+  const cansLeft = sup.cans === null ? null : sup.cans + (sup.openedPct || 0) / 100;
+  const formulaDays = cansLeft !== null && powderPerDay > 0 ? Math.floor(cansLeft * 800 / powderPerDay) : null;
+  const changesPerDay = last7.filter(r => r.type === 'pee' || r.type === 'poop').length / 7;
+  const diapersLeft = sup.packs === null ? null : sup.packs * sup.perPack + (sup.loose || 0);
+  const diaperDays = diapersLeft !== null && changesPerDay > 0 ? Math.floor(diapersLeft / changesPerDay) : null;
+  return { formulaDays, diaperDays, cansLeft, diapersLeft };
+}
+const suppliesAlert = b => { const s = stockDays(b); return (s.formulaDays !== null && s.formulaDays < 7) || (s.diaperDays !== null && s.diaperDays < 7); };
+function suppliesHtml(b) {
+  const sup = supOf(b), a = ageOf(b.birthDate), wt = latestWeight(b.id);
+  const stage = formulaStage(a.months), size = diaperSize(wt);
+  const nextStageDate = new Date(b.birthDate + 'T00:00:00'); nextStageDate.setMonth(nextStageDate.getMonth() + (a.months < 6 ? 6 : 10));
+  const heights = S.heights.filter(h => h.babyId === b.id).sort((x, y) => y.at - x.at);
+  const cloth = clothingSize(a.months, heights[0]?.cm);
+  const sd = stockDays(b);
+  const formula = babyRecords(b.id).filter(r => r.type === 'milk' && r.feedType === 'formula');
+  const stat = days => { const rs = formula.filter(r => !days || r.occurredAt > Date.now() - days * 864e5); const ml = rs.reduce((s, r) => s + (r.amountMl || 0), 0); return { ml, n: rs.length, avg: rs.length ? Math.round(ml / rs.length) : 0, powder: Math.round(ml * 0.13), cans: (ml * 0.13 / 800).toFixed(1) }; };
+  const purchases = S.purchases.filter(p => p.babyId === b.id).sort((x, y) => y.at - x.at);
+  const spent = purchases.reduce((s, p) => s + (p.price || 0), 0);
+  const row = (label, val, cls = '') => `<div class="row"><span class="t">${label}</span><span class="sp"></span><span class="${cls}">${val}</span></div>`;
+  return `
+  <h3>${lang() === 'en' ? 'Formula & diapers' : '奶粉與尿片'}</h3>
+  ${row(lang() === 'en' ? 'Current' : '現用', `${esc(sup.brand)} ${sup.stage} 號 · ${sup.diaperSize}`)}
+  ${row(lang() === 'en' ? 'Suitable now (age/weight)' : '現時適合（月齡/體重）', `${stage} 號 · ${size}`)}
+  ${row(lang() === 'en' ? 'Next stage from' : '下一階段日期', nextStageDate.toLocaleDateString('zh-Hant'))}
+  <p class="muted">${lang() === 'en' ? 'Reference ranges; packaging prevails. One month before a switch, avoid overstocking the old stage/size.' : '參考範圍，以包裝說明為準；轉階段前一個月避免囤積舊段數/尺碼。'}</p>
+  <button class="ghost" data-act="editSupplies">${lang() === 'en' ? 'Edit supplies & stock' : '編輯物資與存貨'}</button>
+  <h3>${lang() === 'en' ? 'Stock' : '存貨'}</h3>
+  ${sd.cansLeft === null ? `<p class="muted">${lang() === 'en' ? 'Stock not set yet.' : '尚未設定存貨。'}</p>` :
+    row(lang() === 'en' ? 'Formula' : '奶粉', `${sd.cansLeft.toFixed(1)} 罐${sd.formulaDays !== null ? ` · 約 ${sd.formulaDays} 日` : ''}`, sd.formulaDays !== null && sd.formulaDays < 7 ? 'warn' : '')}
+  ${sd.diapersLeft === null ? '' : row(lang() === 'en' ? 'Diapers (est.)' : '尿片（估算）', `${sd.diapersLeft} 片${sd.diaperDays !== null ? ` · 約 ${sd.diaperDays} 日` : ''}`, sd.diaperDays !== null && sd.diaperDays < 7 ? 'warn' : '')}
+  <div class="chips"><button class="chip" data-act="stockAdj" data-k="cans" data-d="1">奶粉 +1 罐</button>
+  <button class="chip" data-act="stockAdj" data-k="packs" data-d="1">尿片 +1 包</button></div>
+  <h3>${lang() === 'en' ? 'Clothing' : '衣服尺寸'}</h3>
+  ${row(lang() === 'en' ? 'Recommended' : '建議尺寸', cloth + (sup.clothing ? `（現用 ${esc(sup.clothing)}）` : ''))}
+  <div class="chips"><button class="chip" data-act="addHeight">${lang() === 'en' ? 'Record height' : '記錄身高'}</button></div>
+  ${heights.map(h => `<div class="row"><span>${new Date(h.at).toLocaleDateString('zh-Hant')} · ${h.cm} cm</span><span class="sp"></span><button class="chip" data-act="delHeight" data-id="${h.id}">${t('del')}</button></div>`).join('')}
+  <h3>${lang() === 'en' ? 'Formula stats' : '奶粉統計'}</h3>
+  ${[[lang() === 'en' ? 'Today' : '今日', 1], ['7 日', 7], ['30 日', 30], [lang() === 'en' ? 'All time' : '全部', 0]].map(([lb, d]) => { const s = stat(d); return row(lb, `${s.ml} ml · ${s.n} 次 · 平均 ${s.avg} ml · 約 ${s.powder}g / ${s.cans} 罐`); }).join('')}
+  <h3>${lang() === 'en' ? 'Purchases' : '買入紀錄'}</h3>
+  ${row(lang() === 'en' ? 'Total' : '總計', `${purchases.reduce((s, p) => s + p.cans, 0)} 罐 · MOP ${spent}`)}
+  ${purchases.map(p => `<div class="row"><span>${new Date(p.at).toLocaleDateString('zh-Hant')} · ${p.cans} 罐${p.price ? ` · MOP ${p.price}` : ''} ${esc(p.note || '')}</span><span class="sp"></span><button class="chip" data-act="delPurchase" data-id="${p.id}">${t('del')}</button></div>`).join('')}
+  <button class="ghost" data-act="addPurchase">${lang() === 'en' ? 'Add purchase' : '新增買入'}</button>`;
+}
+
+// ---------- sheets ----------
+const sheet = html => { const el = $('#sheet'); el.innerHTML = `<div class="panel">${html}</div>`; el.classList.remove('hidden'); };
+const closeSheet = () => $('#sheet').classList.add('hidden');
+$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+const dtLocal = ts => { const d = new Date(ts - new Date().getTimezoneOffset() * 6e4); return d.toISOString().slice(0, 16); };
+const chips = (name, opts, val) => `<div class="chips" data-chips="${name}">${opts.map(o => `<button type="button" class="chip ${o === val ? 'on' : ''}" data-chip="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+const chipVal = name => document.querySelector(`[data-chips="${name}"] .chip.on`)?.dataset.chip;
+
+function babyForm(b = {}) {
+  return `<label>名稱</label><input id="b-name" value="${esc(b.name || '')}">
+  <label>出生日期</label><input id="b-birth" type="date" value="${b.birthDate || new Date().toISOString().slice(0, 10)}">
+  <label>性別</label>${chips('gender', ['girl', 'boy'], b.gender || 'girl')}
+  <button class="primary" data-act="saveBaby" data-id="${b.id || ''}">${t('save')}</button>
+  ${b.id && S.babies.length > 1 ? `<button class="danger" data-act="deleteBaby" data-id="${b.id}">${t('del')}</button>` : ''}`;
+}
+function quickSheet(type, existing) {
+  const b = baby(), r = existing || { type, occurredAt: Date.now() };
+  const last = k => [...S.records].filter(x => x.type === type && x[k]).sort((a, c) => c.occurredAt - a.occurredAt)[0]?.[k];
+  let body = '';
+  if (type === 'milk') body = `<label>種類</label>${chips('feedType', ['formula', 'breast', 'direct'], r.feedType || 'formula')}
+    <label>奶量 ml（親餵填分鐘於備註或下方）</label><input id="f-ml" type="number" inputmode="numeric" value="${r.amountMl || babySettings(b).standardMl}">
+    <label>親餵分鐘</label><input id="f-min" type="number" inputmode="numeric" value="${r.durationMin || ''}">
+    <label>備註（左/右）</label><input id="f-note" value="${esc(r.note || '')}">`;
+  else if (type === 'pee') body = `<label>分量</label>${chips('amountLevel', ['少', '中', '多'], r.amountLevel || last('amountLevel') || '中')}`;
+  else if (type === 'poop') body = `<label>分量</label>${chips('amountLevel', ['少', '中', '多'], r.amountLevel || last('amountLevel') || '中')}
+    <label>顏色</label>${chips('poopColor', ['黃色', '芥末色', '綠色', '啡色', '橙色', '黑色', '紅色', '白色/灰色'], r.poopColor || last('poopColor') || '黃色')}
+    <label>硬度</label>${chips('poopHardness', ['水狀', '糊狀', '軟', '成形', '硬'], r.poopHardness || last('poopHardness') || '糊狀')}`;
+  else if (type === 'sleep') {
+    const cur = sleeping(b);
+    body = cur && !existing ? `<p>睡眠中，自 ${fmtTime(cur.occurredAt)}（${fmtDur((Date.now() - cur.occurredAt) / 6e4)}）</p>
+      <button class="primary" data-act="wake" data-id="${cur.id}">醒了，結束睡眠</button>` : `
+      <button class="primary" data-act="sleepStart">開始睡眠</button>
+      <button class="ghost" data-act="sleepStartMusic">開始睡眠 + 音樂</button>`;
+    body += soundHtml();
+  }
+  else if (type === 'medicine') body = `<label>藥物名稱</label><input id="f-note" value="${esc(r.note || '乳糖酶')}">`;
+  else if (type === 'pump') body = `<label>泵奶量 ml</label><input id="f-ml" type="number" inputmode="numeric" value="${r.amountMl || ''}">`;
+  else if (type === 'weight') body = `<label>體重 kg</label><input id="f-kg" type="number" step="0.01" inputmode="decimal" value="${r.weightGrams ? r.weightGrams / 1000 : ''}">`;
+  else if (type === 'temp') body = `<label>體溫 °C</label><input id="f-temp" type="number" step="0.1" min="34" max="43" inputmode="decimal" value="${r.tempC || '36.8'}">
+    <label>量度方式</label>${chips('method', ['額頭', '耳溫', '腋下', '肛溫'], r.method || '額頭')}
+    <p class="muted">≥38.0°C 為發燒；3 個月以下嬰兒發燒應盡快求醫。本紀錄不能代替診斷。</p>`;
+  sheet(`<h3>${ICON[type]} ${t(type === 'medicine' ? 'med' : type)}</h3>${body}
+    ${type === 'sleep' && !existing ? '' : `<label>時間</label><input id="f-at" type="datetime-local" value="${dtLocal(r.occurredAt)}">
+    <button class="primary" data-act="saveRec" data-type="${type}" data-id="${r.id || ''}">${t('save')}</button>`}
+    ${existing ? `<button class="danger" data-act="deleteRec" data-id="${r.id}">${t('del')}</button>` : ''}
+    <button class="ghost" data-act="close">${t('cancel')}</button>`);
+}
+async function saveRec(type, id) {
+  const b = baby();
+  const old = S.records.find(r => r.id === id);
+  const r = { ...(old || {}), id: id || uid(), type, babyId: type === 'pump' ? null : b.id,
+    occurredAt: Date.parse($('#f-at').value) || Date.now(),
+    createdBy: S.user.uid, createdByName: S.user.name };
+  if (type === 'milk') { r.feedType = chipVal('feedType'); r.amountMl = +$('#f-ml').value || null; r.durationMin = +$('#f-min').value || null; r.note = $('#f-note').value; if (r.feedType === 'direct') r.amountMl = null; }
+  if (type === 'pee') r.amountLevel = chipVal('amountLevel');
+  if (type === 'poop') { r.amountLevel = chipVal('amountLevel'); r.poopColor = chipVal('poopColor'); r.poopHardness = chipVal('poopHardness'); }
+  if (type === 'medicine') r.note = $('#f-note').value;
+  if (type === 'pump') r.amountMl = +$('#f-ml').value || null;
+  if (type === 'weight') r.weightGrams = Math.round((+$('#f-kg').value || 0) * 1000);
+  if (type === 'temp') { r.tempC = Math.min(43, Math.max(34, +$('#f-temp').value || 36.8)); r.method = chipVal('method'); }
+  if (!id) S.records.push(r); else S.records[S.records.indexOf(old)] = r;
+  await store.saveRecord(r); closeSheet(); render();
+}
+let lastDeleted = null;
+function toast(msg, undoRec) {
+  const el = $('#toast');
+  el.innerHTML = `${esc(msg)}${undoRec ? `<button data-act="undo">${t('undo')}</button>` : ''}`;
+  el.classList.remove('hidden');
+  lastDeleted = undoRec || null;
+  setTimeout(() => el.classList.add('hidden'), 5000);
+}
+
+function menuSheet() {
+  sheet(`<h3>⋮</h3>
+  <div class="chips"><button class="chip ${lang() === 'zh' ? 'on' : ''}" data-act="lang" data-v="zh">繁體中文</button>
+  <button class="chip ${lang() === 'en' ? 'on' : ''}" data-act="lang" data-v="en">English</button>
+  <button class="chip ${!pref.h12 ? 'on' : ''}" data-act="h12" data-v="0">24 小時</button>
+  <button class="chip ${pref.h12 ? 'on' : ''}" data-act="h12" data-v="1">12 小時</button></div>
+  <button class="ghost" data-act="settings">${t('settings')}</button>
+  <button class="ghost" data-act="alarmTest">${lang() === 'en' ? 'Test alarm ring' : '測試鬧鐘鈴聲'}</button>
+  ${isConfigured ? `<button class="ghost" data-act="logout">登出（${esc(S.user.name)}）</button>` : ''}
+  <button class="ghost" data-act="close">${t('cancel')}</button>`);
+}
+function settingsSheet() {
+  const b = baby(), bs = babySettings(b), fs = famSettings();
+  sheet(`<h3>${t('settings')} · ${esc(b.name)}</h3>
+  ${babyForm(b)}
+  <h3>${lang() === 'en' ? 'Feeding timing' : '餵奶計時'}</h3>
+  <label>標準奶量 ml</label><input id="s-stdml" type="number" value="${bs.standardMl}">
+  <label>標準間隔（分鐘）</label><input id="s-stdmin" type="number" value="${bs.standardIntervalMin}">
+  <label><input type="checkbox" id="s-prop" ${bs.proportional ? 'checked' : ''} style="width:auto"> 按奶量比例調整下次餵奶（上限 4 小時）</label>
+  <label>媽媽泵奶間隔（分鐘）</label><input id="s-pumpmin" type="number" value="${fs.pumpIntervalMin}">
+  <label><input type="checkbox" id="s-alarm" ${pref.alarm !== false ? 'checked' : ''} style="width:auto"> App 開啟時鬧鐘響鈴</label>
+  <button class="primary" data-act="saveSettings">${t('save')}</button>
+  <h3>🔔 ${lang() === 'en' ? 'Push reminder alarm' : '推播提醒鬧鐘'}</h3>
+  ${isPushConfigured ? `
+  <p class="muted">${lang() === 'en'
+    ? 'Install this app to the home screen (PWA) and allow notifications: feeding/pumping reminders arrive as push notifications even when the app is closed, with vibration. Sound follows system notification settings and cannot bypass silent / Do Not Disturb like a native alarm clock.'
+    : '將 App 加入主畫面（PWA）並允許通知後，餵奶／泵奶提醒會以推播送達，App 關閉亦會響鈴震動。鈴聲跟隨系統通知設定，無法如原生鬧鐘般穿透靜音／勿擾模式。'}</p>
+  <p class="muted">${lang() === 'en' ? 'This device' : '此裝置'}：${esc(pushStatusText())}</p>
+  <button class="primary" data-act="enablePush">${lang() === 'en' ? 'Enable push on this device' : '在此裝置啟用推播'}</button>
+  <button class="ghost" data-act="testPush">${lang() === 'en' ? 'Send test notification' : '發送測試通知'}</button>
+  <label><input type="checkbox" id="push-on" ${fs.push.enabled ? 'checked' : ''} style="width:auto"> ${lang() === 'en' ? 'Enable reminders for the family' : '啟用全家提醒'}</label>
+  <label>${lang() === 'en' ? 'Lead minutes' : '提前分鐘'}</label>${chips('pushLead', ['5', '10', '15', '30'], String(fs.push.leadMin || 15))}
+  <button class="primary" data-act="savePush">${t('save')}</button>`
+  : `<p class="muted">${lang() === 'en'
+    ? 'Push is unavailable in local demo mode. Fill in firebase-config.js (including the Web Push VAPID public key) and sign in to enable it.'
+    : '本機示範模式無法使用推播。填寫 firebase-config.js（包括 Web Push VAPID 公開金鑰）並登入後即可啟用。'}</p>
+  <button class="primary" disabled>${lang() === 'en' ? 'Enable push on this device' : '在此裝置啟用推播'}</button>
+  <button class="ghost" disabled>${lang() === 'en' ? 'Send test notification' : '發送測試通知'}</button>`}
+  <h3>${lang() === 'en' ? 'Family' : '家庭'}</h3>
+  <p class="muted">${esc(S.family.name)}${S.family.inviteCode ? ` · 邀請碼 <b>${esc(S.family.inviteCode)}</b>` : ''}<br>
+  成員：${Object.values(S.family.members || {}).map(esc).join('、')}</p>
+  <button class="ghost" data-act="close">${t('cancel')}</button>`);
+}
+function switcherSheet() {
+  sheet(`<h3>${lang() === 'en' ? 'Switch baby' : '切換寶寶'}</h3>
+  ${S.babies.map(b => `<button class="row" data-act="pickBaby" data-id="${b.id}"><span class="t">${esc(b.name)}</span><span class="d">${ageText(b)} · ${b.gender === 'boy' ? '♂' : '♀'}</span>${baby()?.id === b.id ? '<span class="sp"></span>✓' : ''}</button>`).join('')}
+  <button class="ghost" data-act="addBaby">＋ ${lang() === 'en' ? 'Add baby (twins/triplets)' : '新增寶寶（雙胞胎/三胞胎）'}</button>
+  <button class="ghost" data-act="close">${t('cancel')}</button>`);
+}
+function suppliesSheet() {
+  const b = baby(), sup = supOf(b);
+  sheet(`<h3>${lang() === 'en' ? 'Supplies & stock' : '物資與存貨'}</h3>
+  <label>奶粉品牌</label><input id="sup-brand" value="${esc(sup.brand)}">
+  <label>段數</label>${chips('supStage', ['1', '2', '3'], String(sup.stage))}
+  <label>尿片尺碼</label>${chips('supSize', ['NB', 'S', 'M', 'L', 'XL'], sup.diaperSize)}
+  <label>未開奶粉（罐，留空＝未設定）</label><input id="sup-cans" type="number" value="${sup.cans ?? ''}">
+  <label>已開一罐剩餘 %</label><input id="sup-opened" type="number" value="${sup.openedPct}">
+  <label>尿片（包，留空＝未設定）</label><input id="sup-packs" type="number" value="${sup.packs ?? ''}">
+  <label>每包片數</label><input id="sup-perpack" type="number" value="${sup.perPack}">
+  <label>散片</label><input id="sup-loose" type="number" value="${sup.loose}">
+  <label>現用衣服尺寸</label><input id="sup-cloth" value="${esc(sup.clothing)}" placeholder="例如 3–6M">
+  <button class="primary" data-act="saveSupplies">${t('save')}</button>
+  <button class="ghost" data-act="close">${t('cancel')}</button>`);
+}
+
+// ---------- soothing sounds (Web Audio, synthesized) ----------
+const sound = { ctx: null, gain: null, nodes: [], playing: false, kind: pref.soundKind || 'white', timer: null };
+function soundHtml() {
+  const kinds = [['white', '白噪音'], ['pink', '粉紅噪音'], ['rain', '雨聲'], ['heartbeat', '心跳'], ['lullaby', '搖籃曲']];
+  return `<h3>🎵 ${lang() === 'en' ? 'Soothing sounds' : '安撫音樂'}</h3>
+  <div class="chips">${kinds.map(([k, lb]) => `<button class="chip ${sound.kind === k ? 'on' : ''}" data-act="soundKind" data-k="${k}">${lb}</button>`).join('')}</div>
+  <label>音量</label><input type="range" min="0" max="100" value="${pref.soundVol ?? 40}" data-act-input="soundVol">
+  <label>定時停止</label>${chips('soundTimer', ['不限', '15', '30', '60'], pref.soundTimer || '不限')}
+  <button class="ghost" data-act="soundToggle">${sound.playing ? '停止音樂' : '播放音樂'}</button>
+  <p class="muted">只在 App 開啟時播放；請保持音量適中，勿將裝置貼近寶寶耳朵。</p>`;
+}
+function stopSound() {
+  sound.nodes.forEach(n => { try { n.stop ? n.stop() : clearInterval(n); } catch {} });
+  sound.nodes = []; sound.playing = false; clearTimeout(sound.timer);
+}
+function playSound() {
+  stopSound();
+  sound.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+  const ctx = sound.ctx; ctx.resume();
+  sound.gain = ctx.createGain(); sound.gain.gain.value = (pref.soundVol ?? 40) / 100 * 0.5;
+  sound.gain.connect(ctx.destination);
+  const noise = (type) => {
+    const buf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = buf.getChannelData(0);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; last = type === 'pink' ? (last + 0.02 * w) / 1.02 : w; d[i] = type === 'pink' ? last * 3.5 : w * 0.6; }
+    const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
+    if (type === 'rain') { const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900; src.connect(f); f.connect(sound.gain); }
+    else src.connect(sound.gain);
+    src.start(); sound.nodes.push(src);
+  };
+  if (sound.kind === 'heartbeat') {
+    const thump = () => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = 55; g.gain.setValueAtTime(0.9, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.18); o.connect(g); g.connect(sound.gain); o.start(); o.stop(ctx.currentTime + 0.2); };
+    thump(); sound.nodes.push(setInterval(() => { thump(); setTimeout(thump, 220); }, 950));
+  } else if (sound.kind === 'lullaby') {
+    const notes = [392, 330, 330, 349, 294, 294, 262, 294, 330, 349, 392, 392, 392]; // Brahms lullaby phrase
+    let i = 0;
+    const play = () => { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = notes[i++ % notes.length]; g.gain.setValueAtTime(0.5, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.7); o.connect(g); g.connect(sound.gain); o.start(); o.stop(ctx.currentTime + 0.75); };
+    play(); sound.nodes.push(setInterval(play, 750));
+  } else noise(sound.kind);
+  sound.playing = true;
+  const mins = parseInt(pref.soundTimer);
+  if (mins) sound.timer = setTimeout(() => { stopSound(); render(); }, mins * 6e4);
+}
+
+// ---------- in-app alarm ----------
+let alarmState = { snoozeUntil: 0, ringing: false, lastRing: 0 };
+function ringOnce() {
+  try {
+    const ctx = sound.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.25; o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime + 0.6);
+  } catch {}
+  navigator.vibrate?.([300, 150, 300]);
+}
+function checkAlarm() {
+  const bar = $('#alarmbar'); if (!bar || !baby()) return;
+  if (pref.alarm === false || Date.now() < alarmState.snoozeUntil) { bar.innerHTML = ''; return; }
+  const nf = nextFeed(babyRecords(baby().id), babySettings(baby()));
+  const np = nextPump(S.records, famSettings().pumpIntervalMin);
+  const due = [nf && nf.dueAt <= Date.now() && ['milk', t('nextFeed')], np && np.dueAt <= Date.now() && ['pump', t('nextPump')]].filter(Boolean)[0];
+  if (!due) { bar.innerHTML = ''; alarmState.ringing = false; return; }
+  bar.innerHTML = `<div class="alarm">⏰ ${due[1]} ${fmtTime(due[0] === 'milk' ? nf.dueAt : np.dueAt)}
+    <button data-act="alarmStop">停止</button><button data-act="alarmSnooze" data-m="5">延後 5 分</button>
+    <button data-act="alarmSnooze" data-m="10">延後 10 分</button>
+    <button data-act="quick" data-type="${due[0]}">立即記錄</button></div>`;
+  if (Date.now() - alarmState.lastRing > 6e4) { alarmState.lastRing = Date.now(); if (sound.gain) sound.gain.gain.value *= 0.2; ringOnce(); }
+}
+setInterval(() => { if (S.family && baby()) { checkAlarm(); if (S.tab === 'home') render(); } }, 30000);
+
+// ---------- actions ----------
+document.addEventListener('click', async e => {
+  const chip = e.target.closest('[data-chip]');
+  if (chip) { chip.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('on')); chip.classList.add('on'); return; }
+  const el = e.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, b = baby();
+  try {
+    if (act === 'login' || act === 'register') return authAction(act);
+    if (act === 'createFamily' || act === 'joinFamily') return familyAction(act);
+    if (act === 'logout') return fb.signOut(fb.auth);
+    if (act === 'tab') { S.tab = el.dataset.tab; render(); }
+    if (act === 'filter') { S.filter = el.dataset.f; render(); }
+    if (act === 'ageToggle') { pref.ageDays = !pref.ageDays; savePref(); render(); }
+    if (act === 'switcher') switcherSheet();
+    if (act === 'pickBaby') { pref.babyId = el.dataset.id; savePref(); closeSheet(); render(); }
+    if (act === 'addBaby') sheet(`<h3>新增寶寶</h3>${babyForm()}`);
+    if (act === 'saveBaby') {
+      const nb = { id: el.dataset.id || uid(), name: $('#b-name').value.trim() || '寶寶', birthDate: $('#b-birth').value, gender: chipVal('gender'), settings: b && el.dataset.id === b.id ? b.settings : {} };
+      const i = S.babies.findIndex(x => x.id === nb.id);
+      i >= 0 ? S.babies[i] = nb : S.babies.push(nb);
+      pref.babyId = nb.id; savePref(); await store.saveBaby(nb); closeSheet(); render();
+    }
+    if (act === 'deleteBaby') {
+      if (!confirm('確定刪除此寶寶及其設定？紀錄將保留但不再顯示。')) return;
+      S.babies = S.babies.filter(x => x.id !== el.dataset.id);
+      pref.babyId = S.babies[0]?.id; savePref(); await store.deleteBaby(el.dataset.id); closeSheet(); render();
+    }
+    if (act === 'menu') menuSheet();
+    if (act === 'lang') { pref.lang = el.dataset.v; savePref(); closeSheet(); render(); }
+    if (act === 'h12') { pref.h12 = el.dataset.v === '1'; savePref(); closeSheet(); render(); }
+    if (act === 'settings') settingsSheet();
+    if (act === 'alarmTest') ringOnce();
+    if (act === 'alarmStop') { alarmState.snoozeUntil = Date.now() + 5 * 6e4; checkAlarm(); }
+    if (act === 'alarmSnooze') { alarmState.snoozeUntil = Date.now() + (+el.dataset.m) * 6e4; checkAlarm(); }
+    if (act === 'saveSettings') {
+      b.settings = { standardMl: +$('#s-stdml').value || 120, standardIntervalMin: +$('#s-stdmin').value || 240, proportional: $('#s-prop').checked };
+      S.family.settings = { ...famSettings(), pumpIntervalMin: +$('#s-pumpmin').value || 240 };
+      pref.alarm = $('#s-alarm').checked; savePref();
+      await store.saveBaby(b); await store.saveFamily(); toast('已儲存'); render();
+    }
+    if (act === 'savePush') {
+      S.family.settings = { ...famSettings(), push: { enabled: $('#push-on').checked, leadMin: +chipVal('pushLead') || 15 } };
+      await store.saveFamily(); toast(lang() === 'en' ? 'Push settings saved' : '已儲存推播設定'); render();
+    }
+    if (act === 'enablePush') { await enablePush(); settingsSheet(); }
+    if (act === 'testPush') { await testPush(); }
+    if (act === 'quick') quickSheet(el.dataset.type);
+    if (act === 'editRec') { const r = S.records.find(x => x.id === el.dataset.id); if (r) quickSheet(r.type, r); }
+    if (act === 'saveRec') saveRec(el.dataset.type, el.dataset.id || null);
+    if (act === 'deleteRec') {
+      const r = S.records.find(x => x.id === el.dataset.id);
+      S.records = S.records.filter(x => x.id !== r.id);
+      await store.deleteRecord(r.id); closeSheet(); render(); toast('已刪除', r);
+    }
+    if (act === 'undo' && lastDeleted) { S.records.push(lastDeleted); await store.saveRecord(lastDeleted); lastDeleted = null; $('#toast').classList.add('hidden'); render(); }
+    if (act === 'sleepStart' || act === 'sleepStartMusic') {
+      const r = { id: uid(), type: 'sleep', babyId: b.id, occurredAt: Date.now(), endAt: null, createdBy: S.user.uid, createdByName: S.user.name };
+      S.records.push(r); await store.saveRecord(r);
+      if (act === 'sleepStartMusic') playSound();
+      closeSheet(); render();
+    }
+    if (act === 'wake') {
+      const r = S.records.find(x => x.id === el.dataset.id); r.endAt = Date.now();
+      await store.saveRecord(r); stopSound(); closeSheet(); render();
+    }
+    if (act === 'soundKind') { sound.kind = el.dataset.k; pref.soundKind = sound.kind; savePref(); if (sound.playing) playSound(); quickSheet('sleep'); }
+    if (act === 'soundToggle') { pref.soundTimer = chipVal('soundTimer'); savePref(); sound.playing ? stopSound() : playSound(); quickSheet('sleep'); render(); }
+    if (act === 'calcPlan') { S.calcMl = +el.dataset.ml; render(); }
+    if (act === 'applyInterval') {
+      b.settings = { ...babySettings(b), standardIntervalMin: +el.dataset.min };
+      await store.saveBaby(b); toast('已套用建議間隔'); render();
+    }
+    if (act === 'editSupplies') suppliesSheet();
+    if (act === 'saveSupplies') {
+      const num = id => { const v = $(id).value; return v === '' ? null : +v; };
+      await store.saveSupplies(b.id, { brand: $('#sup-brand').value, stage: +chipVal('supStage'), diaperSize: chipVal('supSize'),
+        cans: num('#sup-cans'), openedPct: +$('#sup-opened').value || 0, packs: num('#sup-packs'),
+        perPack: +$('#sup-perpack').value || 74, loose: +$('#sup-loose').value || 0, clothing: $('#sup-cloth').value });
+      closeSheet(); render();
+    }
+    if (act === 'stockAdj') {
+      const sup = supOf(b); sup[el.dataset.k] = (sup[el.dataset.k] || 0) + (+el.dataset.d);
+      await store.saveSupplies(b.id, sup); render();
+    }
+    if (act === 'addHeight') sheet(`<h3>記錄身高</h3><label>身高 cm</label><input id="h-cm" type="number" step="0.1"><button class="primary" data-act="saveHeight">${t('save')}</button><button class="ghost" data-act="close">${t('cancel')}</button>`);
+    if (act === 'saveHeight') { const h = { id: uid(), babyId: b.id, cm: +$('#h-cm').value, at: Date.now() }; S.heights.push(h); await store.saveHeight(h); closeSheet(); render(); }
+    if (act === 'delHeight') { S.heights = S.heights.filter(h => h.id !== el.dataset.id); await store.deleteHeight(el.dataset.id); render(); }
+    if (act === 'addPurchase') sheet(`<h3>新增買入</h3><label>罐數</label><input id="p-cans" type="number" value="1">
+      <label>總價 MOP（可留空）</label><input id="p-price" type="number"><label>備註</label><input id="p-note">
+      <label><input type="checkbox" id="p-stock" checked style="width:auto"> 同時加入存貨</label>
+      <button class="primary" data-act="savePurchase">${t('save')}</button><button class="ghost" data-act="close">${t('cancel')}</button>`);
+    if (act === 'savePurchase') {
+      const p = { id: uid(), babyId: b.id, cans: +$('#p-cans').value || 1, price: +$('#p-price').value || null, note: $('#p-note').value, at: Date.now() };
+      S.purchases.push(p); await store.savePurchase(p);
+      if ($('#p-stock').checked) { const sup = supOf(b); sup.cans = (sup.cans || 0) + p.cans; await store.saveSupplies(b.id, sup); }
+      closeSheet(); render();
+    }
+    if (act === 'delPurchase') { S.purchases = S.purchases.filter(p => p.id !== el.dataset.id); await store.deletePurchase(el.dataset.id); render(); }
+    if (act === 'close') closeSheet();
+  } catch (err) { toast('錯誤：' + err.message); }
+});
+document.addEventListener('input', e => {
+  const k = e.target.dataset.actInput; if (!k) return;
+  if (k === 'calcMl') { S.calcMl = +e.target.value; render(); }
+  if (k === 'soundVol') { pref.soundVol = +e.target.value; savePref(); if (sound.gain) sound.gain.gain.value = pref.soundVol / 100 * 0.5; }
+});
+
+
+// ---------- Web Push (FCM) ----------
+let swReg = null;
+const pushSupported = () => 'serviceWorker' in navigator && 'Notification' in window && 'PushManager' in window;
+function pushStatusText() {
+  if (!pushSupported()) return lang() === 'en' ? 'not supported in this browser (install the PWA first)' : '此瀏覽器不支援（請先加入主畫面安裝 PWA）';
+  const perm = Notification.permission;
+  if (pref.pushOn && perm === 'granted') return lang() === 'en' ? 'enabled ✓' : '已啟用 ✓';
+  return lang() === 'en' ? `permission: ${perm}` : `通知權限：${perm === 'granted' ? '已允許' : perm === 'denied' ? '已拒絕（請到系統設定開啟）' : '未詢問'}`;
+}
+async function registerSW() {
+  // Relative path: scope stays under the GitHub Pages project path (/baby-record-web/).
+  swReg = await navigator.serviceWorker.register('firebase-messaging-sw.js');
+  return swReg;
+}
+async function enablePush() {
+  if (!isPushConfigured) { toast('尚未設定 Firebase / VAPID'); return; }
+  if (!pushSupported()) { toast(lang() === 'en' ? 'Push not supported here' : '此裝置/瀏覽器不支援推播'); return; }
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast(lang() === 'en' ? 'Notification permission denied' : '未獲通知權限'); return; }
+  const reg = await registerSW();
+  const msgM = await import('https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging.js');
+  const messaging = msgM.getMessaging(fb.app);
+  const token = await msgM.getToken(messaging, { vapidKey, serviceWorkerRegistration: reg });
+  if (!token) { toast(lang() === 'en' ? 'No push token' : '未能取得推播 token'); return; }
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token)))]
+    .map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
+  const platform = /iphone|ipad|ipod/i.test(navigator.userAgent) ? 'ios' : /android/i.test(navigator.userAgent) ? 'android' : 'web';
+  await fb.setDoc(fb.doc(fb.db, 'families', S.family.id, 'devices', hash),
+    { uid: S.user.uid, token, platform, ua: navigator.userAgent.slice(0, 200), enabled: true, updatedAt: Date.now() });
+  pref.pushOn = true; savePref();
+  msgM.onMessage(messaging, payload => { // foreground: show as notification too
+    const d = payload.data || {};
+    reg.showNotification(d.title || '🍼 BB 紀錄', { body: d.body || '', icon: 'icon.svg', tag: d.tag, requireInteraction: true, vibrate: [300, 150, 300], data: d });
+  });
+  toast(lang() === 'en' ? 'Push enabled on this device ✓' : '此裝置已啟用推播 ✓');
+}
+async function testPush() {
+  if (!pushSupported()) { toast(lang() === 'en' ? 'Push not supported here' : '此裝置/瀏覽器不支援推播'); return; }
+  if (Notification.permission !== 'granted') { toast(lang() === 'en' ? 'Enable push first' : '請先啟用推播'); return; }
+  const reg = swReg || await registerSW();
+  await reg.showNotification('🔔 BB 紀錄測試通知', {
+    body: lang() === 'en' ? 'Notifications work on this device.' : '此裝置通知正常，餵奶／泵奶提醒會以此形式送達。',
+    icon: 'icon.svg', tag: 'bb-test', requireInteraction: true, vibrate: [300, 150, 300, 150, 600],
+    actions: [{ action: 'record', title: '立即記錄' }, { action: 'snooze', title: '延後 5 分鐘' }],
+  });
+}
+
+// ---------- init ----------
+if (isConfigured) initFirebase().catch(e => { $('#app').innerHTML = `<div class="auth"><p class="warn">Firebase 初始化失敗：${esc(e.message)}</p></div>`; });
+else { localLoad(); render(); }
