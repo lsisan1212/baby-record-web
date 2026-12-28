@@ -484,6 +484,7 @@ function menuSheet() {
   <button class="chip ${!pref.h12 ? 'on' : ''}" data-act="h12" data-v="0">24 小時</button>
   <button class="chip ${pref.h12 ? 'on' : ''}" data-act="h12" data-v="1">12 小時</button></div>
   <button class="ghost" data-act="settings">${t('settings')}</button>
+  <button class="ghost" data-act="importJump">📥 ${lang() === 'en' ? 'Import old records' : '匯入舊紀錄'}</button>
   <button class="ghost" data-act="alarmTest">${lang() === 'en' ? 'Test alarm ring' : '測試鬧鐘鈴聲'}</button>
   ${isConfigured ? `<button class="ghost" data-act="logout">登出（${esc(S.user.name)}）</button>` : ''}
   <button class="ghost" data-act="close">${t('cancel')}</button>`);
@@ -515,7 +516,7 @@ function settingsSheet() {
     : '本機示範模式無法使用推播。填寫 firebase-config.js（包括 Web Push VAPID 公開金鑰）並登入後即可啟用。'}</p>
   <button class="primary" disabled>${lang() === 'en' ? 'Enable push on this device' : '在此裝置啟用推播'}</button>
   <button class="ghost" disabled>${lang() === 'en' ? 'Send test notification' : '發送測試通知'}</button>`}
-  <h3>📥 ${lang() === 'en' ? 'Import old records' : '匯入舊紀錄'}</h3>
+  <h3 id="import-head">📥 ${lang() === 'en' ? 'Import old records' : '匯入舊紀錄'}</h3>
   ${fb ? `<p class="muted">${lang() === 'en'
     ? 'Choose a JSON export from the old Muse BB app. Records are written into this family; re-importing the same file will not create duplicates.'
     : '選擇舊 Muse「BB 紀錄」匯出的 JSON 檔案，紀錄會寫入目前家庭；重複匯入同一檔案不會產生重複紀錄。'}</p>
@@ -654,6 +655,7 @@ document.addEventListener('click', async e => {
     if (act === 'lang') { pref.lang = el.dataset.v; savePref(); closeSheet(); render(); }
     if (act === 'h12') { pref.h12 = el.dataset.v === '1'; savePref(); closeSheet(); render(); }
     if (act === 'settings') settingsSheet();
+    if (act === 'importJump') { settingsSheet(); setTimeout(() => document.getElementById('import-head')?.scrollIntoView({ behavior: 'smooth' }), 50); }
     if (act === 'alarmTest') ringOnce();
     if (act === 'alarmStop') { alarmState.snoozeUntil = Date.now() + 5 * 6e4; checkAlarm(); }
     if (act === 'alarmSnooze') { alarmState.snoozeUntil = Date.now() + (+el.dataset.m) * 6e4; checkAlarm(); }
