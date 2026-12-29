@@ -175,7 +175,9 @@ function recDesc(r) {
 const recRow = r => {
   // 泵奶屬媽媽，不顯示 BB 名字；其他紀錄顯示所屬 BB
   const babyName = r.type === 'pump' ? '' : (S.babies.find(x => x.id === r.babyId)?.name || '');
-  const meta = [fmtTime(r.occurredAt), babyName, r.createdByName].filter(Boolean).map(esc).join(' · ');
+  // 建立者名稱若與 BB 名相同（例如註冊時填了 BB 名），泵奶列不顯示，避免誤以為是 BB 名字
+  const creator = r.type === 'pump' && S.babies.some(x => x.name === r.createdByName) ? '' : r.createdByName;
+  const meta = [...new Set([fmtTime(r.occurredAt), babyName, creator].filter(Boolean))].map(esc).join(' · ');
   return `<button class="row" data-act="editRec" data-id="${r.id}"><span class="ric t-${r.type}">${ICON[r.type] || ''}</span>
   <span><span class="t">${recDesc(r)}</span><br><span class="d">${meta}</span></span><span class="sp"></span><span class="d">›</span></button>`;
 };
@@ -288,10 +290,10 @@ function recordsHtml(b) {
   const milkAvg = Math.round(last7.reduce((s, d) => s + chartVal(d), 0) / 7);
   const milkSel = chartType === 'milk' ? `<div class="chips">${[['all', lang() === 'en' ? 'All' : '全部奶'], ['formula', lang() === 'en' ? 'Formula' : '配方奶'], ['breast', lang() === 'en' ? 'Breast milk' : '人奶']].map(([k, lb]) => `<button class="chip ${milkType === k ? 'on' : ''}" data-act="milkType" data-v="${k}">${lb}</button>`).join('')}</div>
   <p class="muted">${lang() === 'en' ? `Avg ${milkAvg} ml/day` : `平均 ${milkAvg} ml/日`}</p>` : '';
-  const chartSvg = `<svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = chartVal(d), h = v / chartMax * 65; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="var(--ic-${chartType})" opacity="0.75"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="var(--sub)">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="var(--sub)">${v || ''}</text>`; }).join('')}</svg>`;
+  const chartSvg = `<svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = chartVal(d), h = v / chartMax * 54; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="var(--ic-${chartType})" opacity="0.75"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="var(--sub)">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="var(--sub)">${v || ''}</text>`; }).join('')}</svg>`;
   const temps = babyRecords(b.id).filter(r => r.type === 'temp' && r.occurredAt > Date.now() - 7 * 864e5).sort((a, c) => a.occurredAt - c.occurredAt);
   const tempSvg = temps.length > 1 ? `<svg viewBox="0 0 300 80" width="100%">${[38, 37.5].map(v => `<line x1="0" x2="300" y1="${80 - (v - 36) * 30}" y2="${80 - (v - 36) * 30}" stroke="${v === 38 ? '#d33' : '#fa0'}" stroke-dasharray="4"/><text x="2" y="${76 - (v - 36) * 30}" font-size="9" fill="#999">${v}</text>`).join('')}
-    <polyline fill="none" stroke="#e86a5e" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${80 - (r.tempC - 36) * 30}`).join(' ')}"/></svg>` : '';
+    <polyline fill="none" stroke="#e86a5e" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${Math.max(4, Math.min(76, 80 - (r.tempC - 36) * 30))}`).join(' ')}"/></svg>` : '';
   const tempMain = chartType === 'temp' && tempSvg;
   return `<div class="chips">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (lang() === 'en' ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
   <h3>${tempMain ? (lang() === 'en' ? 'Temperature last 7 days' : '近 7 日體溫') : chartTitle}</h3>
