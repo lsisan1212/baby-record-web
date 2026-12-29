@@ -1,4 +1,5 @@
-import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime } from './logic.js';
+import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=11';
+import { FORMULAS, NUTRIENTS } from './formulas.js?v=11';
 import { firebaseConfig, vapidKey, isConfigured, isPushConfigured } from './firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -34,7 +35,7 @@ function fmtTime(ts) {
 const fmtDur = min => { min = Math.round(Math.abs(min)); const h = Math.floor(min / 60), m = min % 60; return lang() === 'en' ? (h ? `${h}h${m ? ' ' + m + 'm' : ''}` : `${m}m`) : (h ? `${h} 小時${m ? ' ' + m + ' 分' : ''}` : `${m} 分鐘`); };
 
 // ---------- state ----------
-let S = { user: null, family: null, babies: [], records: [], supplies: {}, purchases: [], heights: [], tab: 'home', filter: 'all', calcMl: null };
+let S = { user: null, family: null, babies: [], records: [], supplies: {}, purchases: [], heights: [], tab: 'home', filter: 'all', calcMl: null, nutriMl: null };
 let fb = null; // firebase handles when configured
 const baby = () => S.babies.find(b => b.id === pref.babyId) || S.babies[0];
 const famSettings = () => Object.assign({ pumpIntervalMin: 240, push: { enabled: false, leadMin: 15 } }, S.family?.settings || {});
@@ -306,7 +307,7 @@ function recordsHtml(b) {
 function calcHtml(b) {
   const wt = latestWeight(b.id), a = ageOf(b.birthDate);
   const sug = suggested(wt, a.months);
-  if (!sug) return `<p class="muted">${lang() === 'en' ? 'Record weight first.' : '請先記錄體重。'}</p>`;
+  if (!sug) return `<p class="muted">${lang() === 'en' ? 'Record weight first.' : '請先記錄體重。'}</p>` + nutritionHtml(b);
   const todayMl = babyRecords(b.id).filter(r => r.type === 'milk' && isToday(r.occurredAt)).reduce((s, r) => s + (r.amountMl || 0), 0);
   const ml = S.calcMl || babySettings(b).standardMl;
   const plan = perFeedPlan(ml, sug.dailyMid);
@@ -319,7 +320,44 @@ function calcHtml(b) {
   <input type="range" min="30" max="300" step="10" value="${ml}" data-act-input="calcMl">
   <div class="card"><div class="sub">${plan.feedsPerDay} ${lang() === 'en' ? 'feeds/day' : '次/日'} · ${lang() === 'en' ? 'every' : '間隔'} ${plan.intervalH} ${lang() === 'en' ? 'h' : '小時'} · ${plan.dailyMl} ml/${lang() === 'en' ? 'day' : '日'}</div>
   <button class="primary" data-act="applyInterval" data-min="${Math.round(plan.intervalH * 60)}">${lang() === 'en' ? 'Apply suggested interval' : '套用建議間隔'}</button></div>
-  ${plans.map(([name, m]) => { const p = perFeedPlan(m, sug.dailyMid); return `<button class="row" data-act="calcPlan" data-ml="${m}"><span class="t">${name}</span><span class="d">${m} ml × ${p.feedsPerDay} · ${p.intervalH}h</span></button>`; }).join('')}`;
+  ${plans.map(([name, m]) => { const p = perFeedPlan(m, sug.dailyMid); return `<button class="row" data-act="calcPlan" data-ml="${m}"><span class="t">${name}</span><span class="d">${m} ml × ${p.feedsPerDay} · ${p.intervalH}h</span></button>`; }).join('')}` + nutritionHtml(b);
+}
+
+// ---------- formula nutrition & supplementation ----------
+function nutritionHtml(b) {
+  const en = lang() === 'en';
+  const f = FORMULAS.find(x => x.id === pref.formulaId) || FORMULAS[0];
+  const mode = ['formula', 'breast'].includes(pref.feedMode) ? pref.feedMode : 'mixed';
+  const last7 = babyRecords(b.id).filter(r => r.type === 'milk' && r.feedType === 'formula' && r.occurredAt > Date.now() - 7 * 864e5);
+  const avg = Math.round(last7.reduce((s, r) => s + (r.amountMl || 0), 0) / 7);
+  const ml = S.nutriMl ?? (avg || 500);
+  const rows = nutrientRows(f.per100, NUTRIENTS, mode === 'breast' ? 0 : ml, mode);
+  const fmt = (v, n) => v == null ? '—' : v.toFixed(n.dec);
+  const status = r => ({
+    ok: en ? 'Enough ✓' : '足夠 ✓',
+    gap: en ? 'Below ref.' : '未達建議',
+    unknown: en ? 'No data' : '無數據',
+    info: '—',
+    'vitD-supplement': en ? 'Supplement 400 IU/day' : '建議補 400 IU/日',
+    'vitA-near-ul': en ? 'Near upper limit — do not supplement without doctor' : '接近上限，勿自行補充',
+  })[r.status];
+  const note = { hk: en ? 'HK official label' : '香港官方標籤', can: en ? 'From your can label (vit A/D only)' : '罐身標籤（僅維他命 A/D）', ref: en ? 'Overseas same-series label — reference only' : '海外同系列標籤，僅供參考' }[f.note];
+  return `<h3>${en ? 'Formula nutrition & supplementation' : '奶粉營養與補充'}</h3>
+  <div class="card">
+  <label>${en ? 'Formula (Stage 1, HK/Macau)' : '奶粉（1號，港澳有售）'}</label>
+  <select id="nutri-formula">${FORMULAS.map(x => `<option value="${x.id}" ${x.id === f.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
+  <p class="muted">${note} · <a href="${f.src}" target="_blank" rel="noopener">${en ? 'source' : '來源'}</a> · ${en ? 'data 2026-12-29' : '數據日期 2026-12-29'}</p>
+  <label>${en ? 'Feeding mode' : '餵哺方式'}</label>
+  <div class="chips">${[['mixed', en ? 'Mixed' : '混合餵哺'], ['formula', en ? 'Formula only' : '全配方'], ['breast', en ? 'Breast only' : '全母乳']].map(([k, lb]) => `<button class="chip ${mode === k ? 'on' : ''}" data-act="feedMode" data-v="${k}">${lb}</button>`).join('')}</div>
+  ${mode === 'breast' ? '' : `<label>${en ? 'Formula per day (ml)' : '每日配方奶 (ml)'}${avg ? ` · ${en ? '7-day avg' : '近 7 日平均'} ${avg}` : ''}</label>
+  <input id="nutri-ml" type="number" inputmode="numeric" min="0" step="10" value="${ml}">`}
+  <table class="nutri"><tr><th>${en ? 'Nutrient' : '營養素'}</th><th>${en ? 'From formula' : '奶粉提供'}</th><th>${en ? 'Ref. 0–6m' : '建議量'}</th><th>${en ? 'Shortfall' : '尚欠'}</th><th>${en ? 'Status' : '狀態'}</th></tr>
+  ${rows.map((r, i) => { const n = NUTRIENTS[i]; return `<tr><td>${en ? n.en : n.zh}</td><td>${fmt(r.intake, n)} ${n.unit}${r.iu != null ? ` (${r.iu} IU)` : ''}</td><td>${n.ref == null ? '—' : n.ref + ' ' + n.unit}</td><td>${r.gap == null ? '—' : fmt(r.gap, n) + ' ' + n.unit}</td><td>${status(r)}</td></tr>`; }).join('')}
+  </table>
+  <p class="muted">${en
+    ? 'HK Dept of Health: breastfed/mixed-fed babies supplement vitamin D 400 IU/day from birth to 12 months; fully formula-fed generally need none. Breast milk also provides vitamin A and other nutrients (not quantified here), so shortfall ≠ supplement dose. Vitamin A upper limit 600 µg/day — do not supplement without a doctor. Reference only; can label prevails; consult your pediatrician.'
+    : '香港衞生署：全母乳／混合餵哺嬰兒由出生至 12 個月每日補充維他命 D 400 IU；全配方奶一般無須額外補充。母乳亦提供維他命 A 等營養（此處未量化），「尚欠」不等於補充劑量。維他命 A 每日上限 600 µg，勿自行補充。僅供參考，以罐身標籤為準，有疑問請諮詢兒科醫生。'}</p>
+  </div>`;
 }
 
 // ---------- supplies ----------
@@ -690,6 +728,7 @@ document.addEventListener('click', async e => {
     if (act === 'tab') { S.tab = el.dataset.tab; render(); }
     if (act === 'filter') { S.filter = el.dataset.f; render(); }
     if (act === 'milkType') { pref.milkType = el.dataset.v; savePref(); render(); }
+    if (act === 'feedMode') { pref.feedMode = el.dataset.v; savePref(); render(); }
     if (act === 'ageToggle') { pref.ageDays = !pref.ageDays; savePref(); render(); }
     if (act === 'switcher') switcherSheet();
     if (act === 'pickBaby') { pref.babyId = el.dataset.id; savePref(); closeSheet(); render(); }
@@ -807,6 +846,15 @@ document.addEventListener('change', async e => {
   } catch (err) {
     if (statusEl) statusEl.textContent = (lang() === 'en' ? 'Cannot read file: ' : '無法讀取檔案：') + err.message;
   }
+});
+document.addEventListener('change', async e => {
+  if (e.target.id === 'nutri-formula') {
+    pref.formulaId = e.target.value; savePref();
+    const f = FORMULAS.find(x => x.id === pref.formulaId), b = baby();
+    if (f && b) await store.saveSupplies(b.id, Object.assign(supOf(b), { brand: f.brand }));
+    render();
+  }
+  if (e.target.id === 'nutri-ml') { S.nutriMl = Math.max(0, +e.target.value || 0); render(); }
 });
 document.addEventListener('input', e => {
   const k = e.target.dataset.actInput; if (!k) return;

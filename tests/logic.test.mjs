@@ -58,3 +58,38 @@ test('temp flag / stage / diaper', () => {
   assert.equal(formulaStage(1), 1); assert.equal(formulaStage(6), 2); assert.equal(formulaStage(10), 3);
   assert.equal(diaperSize(4.6), 'NB/S'); assert.equal(diaperSize(7), 'S'); assert.equal(diaperSize(9), 'M');
 });
+
+import { splitDateTime, combineDateTime } from '../logic.js';
+test('datetime control: 24h split/combine round-trip incl midnight/noon', () => {
+  for (const hm of ['00:00', '00:30', '12:00', '12:30', '13:30', '23:59']) {
+    const ts = Date.parse(`2026-12-29T${hm}:00`), v = splitDateTime(ts, false);
+    assert.equal(v.date, '2026-12-29');
+    assert.equal(combineDateTime(v.date, v.hour, v.minute, null), ts, hm);
+  }
+});
+test('datetime control: 12h split/combine round-trip incl midnight/noon', () => {
+  const cases = { '00:00': ['AM', 12], '11:59': ['AM', 11], '12:00': ['PM', 12], '13:30': ['PM', 1], '23:59': ['PM', 11] };
+  for (const [hm, [ampm, hour]] of Object.entries(cases)) {
+    const ts = Date.parse(`2026-12-29T${hm}:00`), v = splitDateTime(ts, true);
+    assert.deepEqual([v.ampm, v.hour], [ampm, hour], hm);
+    assert.equal(combineDateTime(v.date, v.hour, v.minute, v.ampm), ts, hm);
+  }
+  assert.ok(Number.isNaN(combineDateTime('', 1, 0, 'AM')));
+});
+
+import { nutrientRows } from '../logic.js';
+import { FORMULAS, NUTRIENTS } from '../formulas.js';
+test('nutrition: HiPP 520ml vitA/D intake and gap', () => {
+  const hipp = FORMULAS.find(f => f.id === 'hipp1');
+  const rows = nutrientRows(hipp.per100, NUTRIENTS, 520, 'mixed');
+  const a = rows.find(r => r.key === 'vitA'), d = rows.find(r => r.key === 'vitD');
+  assert.equal(Math.round(a.intake), 255); assert.equal(Math.round(a.gap), 145);
+  assert.equal(d.intake.toFixed(2), '6.24'); assert.equal(d.iu, 250);
+  assert.equal(d.status, 'vitD-supplement'); // mixed-fed: HK guidance 400IU regardless
+  assert.equal(rows.find(r => r.key === 'calcium').status, 'unknown'); // null never invented
+});
+test('nutrition: fully formula vitD status by gap; vitA near UL warns', () => {
+  const rows = nutrientRows({ vitA: 83, vitD: 1.5 }, NUTRIENTS, 800, 'formula');
+  assert.equal(rows.find(r => r.key === 'vitD').status, 'ok'); // 12µg >= 10
+  assert.equal(rows.find(r => r.key === 'vitA').status, 'vitA-near-ul'); // 664µg
+});

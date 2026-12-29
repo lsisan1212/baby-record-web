@@ -116,3 +116,20 @@ export function combineDateTime(date, hour, minute, ampm) {
   if (ampm) h = (h % 12) + (ampm === 'PM' ? 12 : 0);
   return new Date(+m[1], +m[2] - 1, +m[3], h, +minute || 0).getTime();
 }
+
+/** Formula nutrition gap: intake from ml/day of formula vs 0-6m reference.
+ * mode: 'mixed' | 'formula' | 'breast'. HK guidance: breast/mixed-fed supplement vit D 400IU/day
+ * regardless of formula gap; fully formula-fed generally none. Vit A near UL (>=500µg) warns. */
+export function nutrientRows(per100, nutrients, mlPerDay, mode) {
+  return nutrients.map(n => {
+    const v = per100?.[n.key];
+    const intake = v == null ? null : v * (mlPerDay || 0) / 100;
+    const gap = intake == null || n.ref == null ? null : Math.max(0, n.ref - intake);
+    let status = 'info';
+    if (intake == null) status = 'unknown';
+    else if (n.key === 'vitD' && mode !== 'formula') status = 'vitD-supplement';
+    else if (n.key === 'vitA' && intake >= 500) status = 'vitA-near-ul';
+    else if (gap != null) status = gap > 0 ? 'gap' : 'ok';
+    return { key: n.key, intake, gap, status, iu: n.iu && intake != null ? Math.round(intake * 40) : null };
+  });
+}
