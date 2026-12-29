@@ -274,12 +274,20 @@ function recordsHtml(b) {
   const chartType = S.filter === 'all' ? 'milk' : S.filter;
   const dayRecs = (type, d) => (type === 'pump' ? S.records : babyRecords(b.id)).filter(r => r.type === type && dayKey(r.occurredAt) === dayKey(d));
   const chartMl = chartType === 'milk' || chartType === 'pump';
-  const chartVal = d => chartMl ? dayRecs(chartType, d).reduce((s, r) => s + (r.amountMl || 0), 0) : dayRecs(chartType, d).length;
+  // 奶量圖可選全部奶／配方奶／人奶（樽裝母乳；親餵無 ml 不計）
+  const milkType = ['formula', 'breast'].includes(pref.milkType) ? pref.milkType : 'all';
+  const milkOk = r => r.feedType !== 'direct' && (milkType === 'all' || r.feedType === milkType);
+  const chartVal = d => chartType === 'milk' ? dayRecs('milk', d).filter(milkOk).reduce((s, r) => s + (r.amountMl || 0), 0)
+    : chartMl ? dayRecs(chartType, d).reduce((s, r) => s + (r.amountMl || 0), 0) : dayRecs(chartType, d).length;
   const chartMax = Math.max(1, ...last7.map(chartVal));
   const chartLabel = t(chartType === 'medicine' ? 'med' : chartType);
-  const chartTitle = chartType === 'milk' ? (lang() === 'en' ? 'Milk last 7 days (ml)' : '近 7 日奶量 (ml)')
+  const milkName = milkType === 'formula' ? (lang() === 'en' ? 'Formula' : '配方奶') : milkType === 'breast' ? (lang() === 'en' ? 'Breast milk' : '人奶') : (lang() === 'en' ? 'Milk' : '奶量');
+  const chartTitle = chartType === 'milk' ? (lang() === 'en' ? `${milkName} last 7 days (ml)` : `近 7 日${milkName} (ml)`)
     : lang() === 'en' ? `${chartLabel} last 7 days (${chartMl ? 'ml' : 'count'})`
     : `近 7 日${chartLabel}${chartMl ? ' (ml)' : '（次）'}`;
+  const milkAvg = Math.round(last7.reduce((s, d) => s + chartVal(d), 0) / 7);
+  const milkSel = chartType === 'milk' ? `<div class="chips">${[['all', lang() === 'en' ? 'All' : '全部奶'], ['formula', lang() === 'en' ? 'Formula' : '配方奶'], ['breast', lang() === 'en' ? 'Breast milk' : '人奶']].map(([k, lb]) => `<button class="chip ${milkType === k ? 'on' : ''}" data-act="milkType" data-v="${k}">${lb}</button>`).join('')}</div>
+  <p class="muted">${lang() === 'en' ? `Avg ${milkAvg} ml/day` : `平均 ${milkAvg} ml/日`}</p>` : '';
   const chartSvg = `<svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = chartVal(d), h = v / chartMax * 65; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="var(--ic-${chartType})" opacity="0.75"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="var(--sub)">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="var(--sub)">${v || ''}</text>`; }).join('')}</svg>`;
   const temps = babyRecords(b.id).filter(r => r.type === 'temp' && r.occurredAt > Date.now() - 7 * 864e5).sort((a, c) => a.occurredAt - c.occurredAt);
   const tempSvg = temps.length > 1 ? `<svg viewBox="0 0 300 80" width="100%">${[38, 37.5].map(v => `<line x1="0" x2="300" y1="${80 - (v - 36) * 30}" y2="${80 - (v - 36) * 30}" stroke="${v === 38 ? '#d33' : '#fa0'}" stroke-dasharray="4"/><text x="2" y="${76 - (v - 36) * 30}" font-size="9" fill="#999">${v}</text>`).join('')}
@@ -287,7 +295,9 @@ function recordsHtml(b) {
   const tempMain = chartType === 'temp' && tempSvg;
   return `<div class="chips">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (lang() === 'en' ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
   <h3>${tempMain ? (lang() === 'en' ? 'Temperature last 7 days' : '近 7 日體溫') : chartTitle}</h3>
+  ${tempMain ? '' : milkSel}
   ${tempMain ? tempSvg : chartSvg}
+  ${!tempMain && chartType === 'milk' && milkType !== 'formula' ? `<p class="muted">${lang() === 'en' ? 'Direct feeds not counted (no ml).' : '親餵不計 ml。'}</p>` : ''}
   ${tempSvg && !tempMain ? `<h3>${lang() === 'en' ? 'Temperature 7 days' : '近 7 日體溫'}</h3>${tempSvg}` : ''}
   ${Object.entries(groups).map(([d, rs]) => `<h3>${d}</h3>${rs.map(recRow).join('')}`).join('') || '<p class="muted">—</p>'}`;
 }
@@ -677,6 +687,7 @@ document.addEventListener('click', async e => {
     if (act === 'logout') return fb.signOut(fb.auth);
     if (act === 'tab') { S.tab = el.dataset.tab; render(); }
     if (act === 'filter') { S.filter = el.dataset.f; render(); }
+    if (act === 'milkType') { pref.milkType = el.dataset.v; savePref(); render(); }
     if (act === 'ageToggle') { pref.ageDays = !pref.ageDays; savePref(); render(); }
     if (act === 'switcher') switcherSheet();
     if (act === 'pickBaby') { pref.babyId = el.dataset.id; savePref(); closeSheet(); render(); }
