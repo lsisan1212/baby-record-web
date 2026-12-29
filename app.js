@@ -15,6 +15,8 @@ const pref = JSON.parse(localStorage.getItem('bb-pref') || '{}');
 const lang = () => pref.lang || 'zh';
 const t = k => L[lang()][k] || k;
 const savePref = () => localStorage.setItem('bb-pref', JSON.stringify(pref));
+// 原生 datetime-local 欄位跟隨 lang 顯示時制：en-GB = 24 小時、en-US = 12 小時
+const inputLang = () => pref.h12 ? 'en-US' : 'en-GB';
 
 function fmtTime(ts) {
   const d = new Date(ts);
@@ -162,8 +164,13 @@ function recDesc(r) {
     default: return r.type;
   }
 }
-const recRow = r => `<button class="row" data-act="editRec" data-id="${r.id}"><span class="ric t-${r.type}">${ICON[r.type] || ''}</span>
-  <span><span class="t">${recDesc(r)}</span><br><span class="d">${fmtTime(r.occurredAt)}${r.createdByName ? ' · ' + esc(r.createdByName) : ''}</span></span><span class="sp"></span><span class="d">›</span></button>`;
+const recRow = r => {
+  // 泵奶屬媽媽，不顯示 BB 名字；其他紀錄顯示所屬 BB
+  const babyName = r.type === 'pump' ? '' : (S.babies.find(x => x.id === r.babyId)?.name || '');
+  const meta = [fmtTime(r.occurredAt), babyName, r.createdByName].filter(Boolean).map(esc).join(' · ');
+  return `<button class="row" data-act="editRec" data-id="${r.id}"><span class="ric t-${r.type}">${ICON[r.type] || ''}</span>
+  <span><span class="t">${recDesc(r)}</span><br><span class="d">${meta}</span></span><span class="sp"></span><span class="d">›</span></button>`;
+};
 
 function todayStats(b) {
   const recs = babyRecords(b.id).filter(r => isToday(r.occurredAt));
@@ -388,7 +395,7 @@ function quickSheet(type, existing) {
     <label>量度方式</label>${chips('method', ['額頭', '耳溫', '腋下', '肛溫'], r.method || '額頭')}
     <p class="muted">≥38.0°C 為發燒；3 個月以下嬰兒發燒應盡快求醫。本紀錄不能代替診斷。</p>`;
   sheet(`<h3><span class="ric t-${type}">${ICON[type]}</span> ${t(type === 'medicine' ? 'med' : type)}</h3>${body}
-    ${type === 'sleep' && !existing ? '' : `<label>時間</label><input id="f-at" type="datetime-local" value="${dtLocal(r.occurredAt)}">
+    ${type === 'sleep' && !existing ? '' : `<label>時間</label><input id="f-at" type="datetime-local" lang="${inputLang()}" value="${dtLocal(r.occurredAt)}">
     <button class="primary" data-act="saveRec" data-type="${type}" data-id="${r.id || ''}">${t('save')}</button>`}
     ${existing ? `<button class="danger" data-act="deleteRec" data-id="${r.id}">${t('del')}</button>` : ''}
     <button class="ghost" data-act="close">${t('cancel')}</button>`);
