@@ -1,5 +1,5 @@
 // Pure logic shared by the web app, tests and the push reminder script.
-export const FEED_CAP_MIN = 240;   // adjusted interval never exceeds 4h
+export const FEED_CAP_MIN = 240;   // legacy default formula cap; cap is per-kind std interval
 export const FEED_FLOOR_MIN = 90;  // ...and never below 1.5h
 export const MERGE_WINDOW_MIN = 30;
 
@@ -20,37 +20,45 @@ export function ageOf(birthDate, now = Date.now()) {
 
 /**
  * Next feeding for one baby.
- * settings: {standardMl=120, standardIntervalMin=240, proportional=true}
- * Returns {dueAt, intervalMin, percent|null, lastFeedAt, elapsedH} or null.
- * percent is vs standard amount; null for direct feed / proportional off.
+ * settings: {standardMl=120, formulaIntervalMin=240, breastIntervalMin=180, proportional=true}
+ * Legacy settings: standardIntervalMin migrates to formulaIntervalMin, breast defaults 180.
+ * Meal = chain of milk records <=30min apart. Kind rule: larger bottled amount wins
+ * (formula vs breast); tie, or any direct feed in the meal, uses breast (shorter).
+ * Interval = kind std interval x totalMl/standardMl, capped at kind std, floor 1.5h.
+ * Direct-only meal has no amount: breast std interval, percent null.
+ * Returns {dueAt, intervalMin, percent|null, kind, lastFeedAt, elapsedH} or null.
  */
 export function nextFeed(records, settings = {}, now = Date.now()) {
   const stdMl = settings.standardMl || 120;
-  const stdMin = settings.standardIntervalMin || 240;
+  const stdMinOf = kind => kind === 'formula'
+    ? (settings.formulaIntervalMin || settings.standardIntervalMin || 240)
+    : (settings.breastIntervalMin || 180);
   const feeds = records.filter(isFeed).sort((a, b) => ts(b) - ts(a));
   if (!feeds.length) return null;
-  const last = feeds[0], lastAt = ts(last);
-  let intervalMin = stdMin, percent = null;
-  if (settings.proportional !== false && isBottled(last)) {
-    // merge bottled feeds within 30 min of each other (chain), direct breaks it
-    let total = last.amountMl, cursor = lastAt;
-    for (let i = 1; i < feeds.length; i++) {
-      const r = feeds[i];
-      if (cursor - ts(r) > MERGE_WINDOW_MIN * 6e4) break;
-      if (!isBottled(r)) break;
-      total += r.amountMl; cursor = ts(r);
-    }
-    percent = Math.round((total / stdMl - 1) * 100);
-    intervalMin = Math.min(FEED_CAP_MIN, Math.max(FEED_FLOOR_MIN, stdMin * total / stdMl));
+  const lastAt = ts(feeds[0]);
+  let formulaMl = 0, breastMl = 0, hasDirect = false, cursor = lastAt;
+  for (const r of feeds) {
+    if (cursor - ts(r) > MERGE_WINDOW_MIN * 6e4) break;
+    cursor = ts(r);
+    if (r.feedType === 'direct') hasDirect = true;
+    else if (r.amountMl > 0) (r.feedType === 'formula' ? formulaMl += r.amountMl : breastMl += r.amountMl);
   }
-  return { dueAt: lastAt + intervalMin * 6e4, intervalMin, percent, lastFeedAt: lastAt, elapsedH: (now - lastAt) / 36e5 };
+  const kind = (!hasDirect && formulaMl > breastMl) ? 'formula' : 'breast';
+  const stdMin = stdMinOf(kind), total = formulaMl + breastMl;
+  let intervalMin = stdMin, percent = null;
+  if (settings.proportional !== false && total > 0) {
+    percent = Math.round((total / stdMl - 1) * 100);
+    intervalMin = Math.min(stdMin, Math.max(FEED_FLOOR_MIN, stdMin * total / stdMl));
+  }
+  return { dueAt: lastAt + intervalMin * 6e4, intervalMin, percent, kind, lastFeedAt: lastAt, elapsedH: (now - lastAt) / 36e5 };
 }
 
-/** Terse explanation line, e.g. "+8% · 間隔 4 小時 · 已過 0.5 小時". */
+/** Terse explanation line, e.g. "配方奶 · +8% · 間隔 4 小時 · 已過 0.5 小時". */
 export function feedLine(nf, lang = 'zh') {
   if (!nf) return '';
   const h = m => (Math.round(m / 6) / 10).toString().replace(/\.0$/, '');
   const parts = [];
+  if (nf.kind) parts.push(lang === 'en' ? (nf.kind === 'formula' ? 'Formula' : 'Breast milk') : (nf.kind === 'formula' ? '配方奶' : '人奶'));
   if (nf.percent !== null) parts.push((nf.percent > 0 ? '+' : '') + nf.percent + '%');
   parts.push(lang === 'en' ? `every ${h(nf.intervalMin)}h` : `間隔 ${h(nf.intervalMin)} 小時`);
   parts.push(lang === 'en' ? `${h(nf.elapsedH * 60)}h ago` : `已過 ${h(nf.elapsedH * 60)} 小時`);

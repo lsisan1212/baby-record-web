@@ -1,5 +1,5 @@
-import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=11';
-import { FORMULAS, NUTRIENTS } from './formulas.js?v=11';
+import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=12';
+import { FORMULAS, NUTRIENTS } from './formulas.js?v=12';
 import { firebaseConfig, vapidKey, isConfigured, isPushConfigured } from './firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -39,7 +39,9 @@ let S = { user: null, family: null, babies: [], records: [], supplies: {}, purch
 let fb = null; // firebase handles when configured
 const baby = () => S.babies.find(b => b.id === pref.babyId) || S.babies[0];
 const famSettings = () => Object.assign({ pumpIntervalMin: 240, push: { enabled: false, leadMin: 15 } }, S.family?.settings || {});
-const babySettings = b => Object.assign({ standardMl: 120, standardIntervalMin: 240, proportional: true }, b?.settings || {});
+const babySettings = b => { const s = b?.settings || {}; return { standardMl: 120, proportional: true, ...s,
+  formulaIntervalMin: s.formulaIntervalMin || s.standardIntervalMin || 240, // legacy migration
+  breastIntervalMin: s.breastIntervalMin || 180 }; };
 const babyRecords = id => S.records.filter(r => r.babyId === id);
 const latestWeight = id => { const w = babyRecords(id).filter(r => r.type === 'weight').sort((a, b) => b.occurredAt - a.occurredAt)[0]; return w ? w.weightGrams / 1000 : null; };
 
@@ -512,7 +514,7 @@ async function runImport(d, statusEl) {
     babyIdMap.set(sb.id, id);
     writes.push(['babies', id, {
       id, name: sb.name, birthDate: sb.birthDate, gender: sb.gender || existing?.gender || 'girl',
-      settings: { standardMl: sb.plannedFeedMl ?? 120, standardIntervalMin: sb.feedIntervalMin ?? 240, proportional: sb.adjustFeedByAmount !== false },
+      settings: { standardMl: sb.plannedFeedMl ?? 120, formulaIntervalMin: sb.feedIntervalMin ?? 240, breastIntervalMin: 180, standardIntervalMin: sb.feedIntervalMin ?? 240, proportional: sb.adjustFeedByAmount !== false },
     }]);
   }
   const mapBaby = srcId => srcId == null ? (d.babies.length === 1 ? babyIdMap.get(d.babies[0].id) : null) : (babyIdMap.get(srcId) ?? null);
@@ -585,9 +587,10 @@ function settingsSheet() {
   sheet(`<h3>${t('settings')} · ${esc(b.name)}</h3>
   ${babyForm(b)}
   <h3>${lang() === 'en' ? 'Feeding timing' : '餵奶計時'}</h3>
-  <label>標準奶量 ml</label><input id="s-stdml" type="number" value="${bs.standardMl}">
-  <label>標準間隔（分鐘）</label><input id="s-stdmin" type="number" value="${bs.standardIntervalMin}">
-  <label><input type="checkbox" id="s-prop" ${bs.proportional ? 'checked' : ''} style="width:auto"> 按奶量比例調整下次餵奶（上限 4 小時）</label>
+  <label>${lang() === 'en' ? 'Standard amount ml' : '標準奶量 ml'}</label><input id="s-stdml" type="number" value="${bs.standardMl}">
+  <label>${lang() === 'en' ? 'Formula interval (minutes)' : '配方奶間隔（分鐘）'}</label><input id="s-formulamin" type="number" value="${bs.formulaIntervalMin}">
+  <label>${lang() === 'en' ? 'Breast milk interval (minutes, bottled & direct)' : '人奶間隔（分鐘，樽裝母乳及親餵）'}</label><input id="s-breastmin" type="number" value="${bs.breastIntervalMin}">
+  <label><input type="checkbox" id="s-prop" ${bs.proportional ? 'checked' : ''} style="width:auto"> ${lang() === 'en' ? 'Scale next feed by amount (capped at that milk interval)' : '按奶量比例調整下次餵奶（封頂為該奶類間隔）'}</label>
   <label>媽媽泵奶間隔（分鐘）</label><input id="s-pumpmin" type="number" value="${fs.pumpIntervalMin}">
   <label><input type="checkbox" id="s-alarm" ${pref.alarm !== false ? 'checked' : ''} style="width:auto"> App 開啟時鬧鐘響鈴</label>
   <button class="primary" data-act="saveSettings">${t('save')}</button>
@@ -754,7 +757,7 @@ document.addEventListener('click', async e => {
     if (act === 'alarmStop') { alarmState.snoozeUntil = Date.now() + 5 * 6e4; checkAlarm(); }
     if (act === 'alarmSnooze') { alarmState.snoozeUntil = Date.now() + (+el.dataset.m) * 6e4; checkAlarm(); }
     if (act === 'saveSettings') {
-      b.settings = { standardMl: +$('#s-stdml').value || 120, standardIntervalMin: +$('#s-stdmin').value || 240, proportional: $('#s-prop').checked };
+      b.settings = { standardMl: +$('#s-stdml').value || 120, formulaIntervalMin: +$('#s-formulamin').value || 240, breastIntervalMin: +$('#s-breastmin').value || 180, standardIntervalMin: +$('#s-formulamin').value || 240, proportional: $('#s-prop').checked };
       S.family.settings = { ...famSettings(), pumpIntervalMin: +$('#s-pumpmin').value || 240 };
       pref.alarm = $('#s-alarm').checked; savePref();
       await store.saveBaby(b); await store.saveFamily(); toast('已儲存'); render();
@@ -802,7 +805,7 @@ document.addEventListener('click', async e => {
     if (act === 'soundToggle') { pref.soundTimer = chipVal('soundTimer'); savePref(); sound.playing ? stopSound() : playSound(); quickSheet('sleep'); render(); }
     if (act === 'calcPlan') { S.calcMl = +el.dataset.ml; render(); }
     if (act === 'applyInterval') {
-      b.settings = { ...babySettings(b), standardIntervalMin: +el.dataset.min };
+      b.settings = { ...babySettings(b), formulaIntervalMin: +el.dataset.min, standardIntervalMin: +el.dataset.min };
       await store.saveBaby(b); toast('已套用建議間隔'); render();
     }
     if (act === 'editSupplies') suppliesSheet();

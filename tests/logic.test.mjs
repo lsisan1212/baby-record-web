@@ -20,9 +20,40 @@ test('proportional: -25% shortens to 3h', () => {
 test('floor 1.5h for tiny feed', () => {
   assert.equal(nextFeed([feed(30, 0)], {}, now).intervalMin, 90);
 });
-test('direct feed uses standard interval, no percent', () => {
+test('direct feed uses breast interval (3h), no percent', () => {
   const nf = nextFeed([{ type: 'milk', feedType: 'direct', durationMin: 30, occurredAt: now - H }], {}, now);
-  assert.equal(nf.percent, null); assert.equal(nf.intervalMin, 240);
+  assert.equal(nf.percent, null); assert.equal(nf.intervalMin, 180); assert.equal(nf.kind, 'breast');
+});
+test('bottled breast milk: 3h standard, proportional, capped at 3h', () => {
+  assert.equal(nextFeed([feed(120, 1, 'breast')], {}, now).intervalMin, 180);
+  assert.equal(nextFeed([feed(150, 1, 'breast')], {}, now).intervalMin, 180); // cap = breast std
+  assert.equal(nextFeed([feed(90, 1, 'breast')], {}, now).intervalMin, 135);  // -25% of 3h
+  assert.equal(nextFeed([feed(30, 1, 'breast')], {}, now).intervalMin, 90);   // floor 1.5h
+});
+test('custom per-kind intervals + legacy migration', () => {
+  const s = { formulaIntervalMin: 300, breastIntervalMin: 150 };
+  assert.equal(nextFeed([feed(120, 1)], s, now).intervalMin, 300);
+  assert.equal(nextFeed([feed(120, 1, 'breast')], s, now).intervalMin, 150);
+  // legacy: old standardIntervalMin becomes formula interval, breast defaults 3h
+  assert.equal(nextFeed([feed(120, 1)], { standardIntervalMin: 210 }, now).intervalMin, 210);
+  assert.equal(nextFeed([feed(120, 1, 'breast')], { standardIntervalMin: 210 }, now).intervalMin, 180);
+});
+test('mixed meal within 30min: larger amount decides kind', () => {
+  // 90 formula + 30 breast = 120 total, formula wins -> 4h
+  let nf = nextFeed([feed(30, 0.2, 'breast'), feed(90, 0.6)], {}, now);
+  assert.equal(nf.kind, 'formula'); assert.equal(nf.percent, 0); assert.equal(nf.intervalMin, 240);
+  // 30 formula + 90 breast, breast wins -> 3h
+  nf = nextFeed([feed(90, 0.2, 'breast'), feed(30, 0.6)], {}, now);
+  assert.equal(nf.kind, 'breast'); assert.equal(nf.intervalMin, 180);
+});
+test('mixed meal tie or direct involved: shorter (breast) interval', () => {
+  let nf = nextFeed([feed(60, 0.2, 'breast'), feed(60, 0.6)], {}, now);
+  assert.equal(nf.kind, 'breast'); assert.equal(nf.intervalMin, 180);
+  nf = nextFeed([{ type: 'milk', feedType: 'direct', durationMin: 15, occurredAt: now - 0.2 * H }, feed(120, 0.6)], {}, now);
+  assert.equal(nf.kind, 'breast'); assert.equal(nf.intervalMin, 180);
+});
+test('proportional off uses kind interval', () => {
+  assert.equal(nextFeed([feed(60, 1, 'breast')], { proportional: false }, now).intervalMin, 180);
 });
 test('30-min merge sums bottled feeds', () => {
   const nf = nextFeed([feed(60, 0.2), feed(60, 0.6)], {}, now);
@@ -33,7 +64,8 @@ test('proportional off', () => {
   assert.equal(nf.percent, null); assert.equal(nf.intervalMin, 240);
 });
 test('feedLine terse format', () => {
-  assert.equal(feedLine(nextFeed([feed(130, 0.5)], {}, now)), '+8% · 間隔 4 小時 · 已過 0.5 小時');
+  assert.equal(feedLine(nextFeed([feed(130, 0.5)], {}, now)), '配方奶 · +8% · 間隔 4 小時 · 已過 0.5 小時');
+  assert.equal(feedLine(nextFeed([feed(120, 0.5, 'breast')], {}, now)), '人奶 · 0% · 間隔 3 小時 · 已過 0.5 小時');
 });
 test('next pump: direct feed resets, bottled does not', () => {
   const recs = [
