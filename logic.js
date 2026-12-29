@@ -100,3 +100,19 @@ export function clothingSize(months, heightCm) {
   for (const [m, s] of table) if (months < m) return s;
   return '18–24M+';
 }
+
+/** Split timestamp for custom date+time control. hour is 0-23, or 1-12 with ampm when h12. */
+export function splitDateTime(ts, h12) {
+  const d = new Date(ts), pad = n => String(n).padStart(2, '0');
+  const h = d.getHours();
+  return { date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`,
+    ampm: h < 12 ? 'AM' : 'PM', hour: h12 ? (h % 12 || 12) : h, minute: d.getMinutes() };
+}
+/** Combine custom control values to timestamp; ampm null/undefined = 24h hour. Returns NaN on bad date. */
+export function combineDateTime(date, hour, minute, ampm) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date || '');
+  if (!m) return NaN;
+  let h = +hour;
+  if (ampm) h = (h % 12) + (ampm === 'PM' ? 12 : 0);
+  return new Date(+m[1], +m[2] - 1, +m[3], h, +minute || 0).getTime();
+}

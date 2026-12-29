@@ -114,3 +114,9 @@ td,th{padding:9px 12px;border-bottom:1px solid var(--border);text-align:left;fon
 .qbtn.t-temp .ic{color:var(--ic-temp)}
 
 /* statistics chart selector */
+
+/* custom date+time control (follows 24/12h setting) */
+.dtrow{display:flex;gap:8px;align-items:center}
+.dtrow input[type=date]{flex:1.6;min-width:0}
+.dtrow select{flex:1;min-width:0;text-align:center;padding-left:6px;padding-right:6px}
+.dtcolon{font-weight:700;color:var(--muted)}

@@ -1,4 +1,4 @@
-import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize } from './logic.js';
+import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime } from './logic.js';
 import { firebaseConfig, vapidKey, isConfigured, isPushConfigured } from './firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -15,8 +15,16 @@ const pref = JSON.parse(localStorage.getItem('bb-pref') || '{}');
 const lang = () => pref.lang || 'zh';
 const t = k => L[lang()][k] || k;
 const savePref = () => localStorage.setItem('bb-pref', JSON.stringify(pref));
-// 原生 datetime-local 欄位跟隨 lang 顯示時制：en-GB = 24 小時、en-US = 12 小時
-const inputLang = () => pref.h12 ? 'en-US' : 'en-GB';
+// 自訂日期時間控制：嚴格跟隨 pref.h12（原生 datetime-local 在部分 Android 不跟隨 lang）
+function dtControl(ts) {
+  const v = splitDateTime(ts, pref.h12), pad = n => String(n).padStart(2, '0');
+  const opts = (from, to, sel) => Array.from({ length: to - from + 1 }, (_, i) => from + i)
+    .map(n => `<option value="${n}" ${n === sel ? 'selected' : ''}>${pad(n)}</option>`).join('');
+  const ap = pref.h12 ? `<select id="f-ampm" aria-label="AM/PM">${['AM', 'PM'].map(a =>
+    `<option value="${a}" ${a === v.ampm ? 'selected' : ''}>${lang() === 'en' ? a : (a === 'AM' ? '上午' : '下午')}</option>`).join('')}</select>` : '';
+  return `<div class="dtrow"><input id="f-date" type="date" lang="en-GB" value="${v.date}">${ap}<select id="f-hour" aria-label="hour">${opts(pref.h12 ? 1 : 0, pref.h12 ? 12 : 23, v.hour)}</select><span class="dtcolon">:</span><select id="f-min" aria-label="minute">${opts(0, 59, v.minute)}</select></div>`;
+}
+const dtValue = () => combineDateTime($('#f-date')?.value, $('#f-hour')?.value, $('#f-min')?.value, pref.h12 ? $('#f-ampm')?.value : null);
 
 function fmtTime(ts) {
   const d = new Date(ts);
@@ -357,7 +365,6 @@ function suppliesHtml(b) {
 const sheet = html => { const el = $('#sheet'); el.innerHTML = `<div class="panel">${html}</div>`; el.classList.remove('hidden'); };
 const closeSheet = () => $('#sheet').classList.add('hidden');
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
-const dtLocal = ts => { const d = new Date(ts - new Date().getTimezoneOffset() * 6e4); return d.toISOString().slice(0, 16); };
 const chips = (name, opts, val) => `<div class="chips" data-chips="${name}">${opts.map(o => `<button type="button" class="chip ${o === val ? 'on' : ''}" data-chip="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
 const chipVal = name => document.querySelector(`[data-chips="${name}"] .chip.on`)?.dataset.chip;
 
@@ -395,7 +402,7 @@ function quickSheet(type, existing) {
     <label>量度方式</label>${chips('method', ['額頭', '耳溫', '腋下', '肛溫'], r.method || '額頭')}
     <p class="muted">≥38.0°C 為發燒；3 個月以下嬰兒發燒應盡快求醫。本紀錄不能代替診斷。</p>`;
   sheet(`<h3><span class="ric t-${type}">${ICON[type]}</span> ${t(type === 'medicine' ? 'med' : type)}</h3>${body}
-    ${type === 'sleep' && !existing ? '' : `<label>時間</label><input id="f-at" type="datetime-local" lang="${inputLang()}" value="${dtLocal(r.occurredAt)}">
+    ${type === 'sleep' && !existing ? '' : `<label>時間</label>${dtControl(r.occurredAt)}
     <button class="primary" data-act="saveRec" data-type="${type}" data-id="${r.id || ''}">${t('save')}</button>`}
     ${existing ? `<button class="danger" data-act="deleteRec" data-id="${r.id}">${t('del')}</button>` : ''}
     <button class="ghost" data-act="close">${t('cancel')}</button>`);
@@ -404,7 +411,7 @@ async function saveRec(type, id) {
   const b = baby();
   const old = S.records.find(r => r.id === id);
   const r = { ...(old || {}), id: id || uid(), type, babyId: type === 'pump' ? null : b.id,
-    occurredAt: Date.parse($('#f-at').value) || Date.now(),
+    occurredAt: dtValue() || Date.now(),
     createdBy: S.user.uid, createdByName: S.user.name };
   if (type === 'milk') { r.feedType = chipVal('feedType'); r.amountMl = +$('#f-ml').value || null; r.durationMin = +$('#f-min').value || null; r.note = $('#f-note').value; if (r.feedType === 'direct') r.amountMl = null; }
   if (type === 'pee') r.amountLevel = chipVal('amountLevel');
