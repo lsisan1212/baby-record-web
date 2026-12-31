@@ -1,5 +1,5 @@
-import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=12';
-import { FORMULAS, NUTRIENTS } from './formulas.js?v=12';
+import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=13';
+import { FORMULAS, NUTRIENTS } from './formulas.js?v=13';
 import { firebaseConfig, vapidKey, isConfigured, isPushConfigured } from './firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -343,12 +343,12 @@ function nutritionHtml(b) {
     'vitD-supplement': en ? 'Supplement 400 IU/day' : '建議補 400 IU/日',
     'vitA-near-ul': en ? 'Near upper limit — do not supplement without doctor' : '接近上限，勿自行補充',
   })[r.status];
-  const note = { hk: en ? 'HK official label' : '香港官方標籤', can: en ? 'From your can label (vit A/D only)' : '罐身標籤（僅維他命 A/D）', ref: en ? 'Overseas same-series label — reference only' : '海外同系列標籤，僅供參考' }[f.note];
+  const note = { hk: en ? 'HK official label' : '香港官方標籤', can: en ? 'From your can label (vit A/D only)' : '罐身標籤（僅維他命 A/D）', canref: en ? 'Vit A/D from HK can label; rest overseas reference only' : '維他命 A/D 為港版罐身標籤，其餘為海外版參考', ref: en ? 'Overseas same-series label — reference only' : '海外同系列標籤，僅供參考' }[f.note];
   return `<h3>${en ? 'Formula nutrition & supplementation' : '奶粉營養與補充'}</h3>
   <div class="card">
   <label>${en ? 'Formula (Stage 1, HK/Macau)' : '奶粉（1號，港澳有售）'}</label>
   <select id="nutri-formula">${FORMULAS.map(x => `<option value="${x.id}" ${x.id === f.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
-  <p class="muted">${note} · <a href="${f.src}" target="_blank" rel="noopener">${en ? 'source' : '來源'}</a> · ${en ? 'data 2026-12-29' : '數據日期 2026-12-29'}</p>
+  <p class="muted">${note} · <a href="${f.src}" target="_blank" rel="noopener">${en ? 'source' : '來源'}</a> · ${en ? 'data 2026-12-30' : '數據日期 2026-12-30'}</p>
   <label>${en ? 'Feeding mode' : '餵哺方式'}</label>
   <div class="chips">${[['mixed', en ? 'Mixed' : '混合餵哺'], ['formula', en ? 'Formula only' : '全配方'], ['breast', en ? 'Breast only' : '全母乳']].map(([k, lb]) => `<button class="chip ${mode === k ? 'on' : ''}" data-act="feedMode" data-v="${k}">${lb}</button>`).join('')}</div>
   ${mode === 'breast' ? '' : `<label>${en ? 'Formula per day (ml)' : '每日配方奶 (ml)'}${avg ? ` · ${en ? '7-day avg' : '近 7 日平均'} ${avg}` : ''}</label>

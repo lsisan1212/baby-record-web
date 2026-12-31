@@ -118,7 +118,9 @@ test('nutrition: HiPP 520ml vitA/D intake and gap', () => {
   assert.equal(Math.round(a.intake), 255); assert.equal(Math.round(a.gap), 145);
   assert.equal(d.intake.toFixed(2), '6.24'); assert.equal(d.iu, 250);
   assert.equal(d.status, 'vitD-supplement'); // mixed-fed: HK guidance 400IU regardless
-  assert.equal(rows.find(r => r.key === 'calcium').status, 'unknown'); // null never invented
+  assert.equal(Math.round(rows.find(r => r.key === 'calcium').intake), 265); // 51mg/100ml overseas ref x 520ml
+  const friso = FORMULAS.find(f => f.id === 'friso1');
+  assert.deepEqual([friso.per100.vitA, friso.per100.vitD, friso.per100.calcium], [59, 1.5, 50]); // EU reference label
 });
 test('nutrition: fully formula vitD status by gap; vitA near UL warns', () => {
   const rows = nutrientRows({ vitA: 83, vitD: 1.5 }, NUTRIENTS, 800, 'formula');
