@@ -1,5 +1,5 @@
-import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=13';
-import { FORMULAS, NUTRIENTS } from './formulas.js?v=13';
+import { ageOf, nextFeed, feedLine, nextPump, suggested, perFeedPlan, tempFlag, formulaStage, diaperSize, clothingSize, splitDateTime, combineDateTime, nutrientRows } from './logic.js?v=14';
+import { FORMULAS, NUTRIENTS } from './formulas.js?v=14';
 import { firebaseConfig, vapidKey, isConfigured, isPushConfigured } from './firebase-config.js';
 
 const $ = s => document.querySelector(s);
@@ -9,7 +9,7 @@ const dayKey = t => { const d = new Date(t); return `${d.getFullYear()}-${d.getM
 const isToday = t => dayKey(t) === dayKey(Date.now());
 
 const L = {
-  zh: { home: '首頁', records: '紀錄', calc: '計算', supplies: '物資', nextFeed: '下次餵奶', nextPump: '媽媽下次泵奶', overdue: '已過時', in: '還有', milk: '餵奶', pee: '尿尿', poop: '便便', sleep: '瞓覺', ad: 'AD', med: '藥物', pump: '泵奶', weight: '體重', temp: '體溫', settings: '設定', save: '儲存', cancel: '取消', del: '刪除', undo: '復原', today: '今日', demo: '本機示範模式：資料只存在此裝置。填寫 firebase-config.js 後可登入並與家人共用。', fever: '發燒', watch: '留意', girl: '女仔', boy: '男仔' },
+  zh: { home: '首頁', records: '紀錄', calc: '計算', supplies: '物資', nextFeed: '下次餵奶', nextPump: '媽媽下次泵奶', overdue: '已過時', in: '仲有', milk: '餵奶', pee: '尿尿', poop: '便便', sleep: '瞓覺', ad: 'AD', med: '藥物', pump: '泵奶', weight: '體重', temp: '體溫', settings: '設定', save: '儲存', cancel: '取消', del: '刪除', undo: '復原', today: '今日', demo: '本機示範模式：資料只存在此裝置。填寫 firebase-config.js 後可登入並與家人共用。', fever: '發燒', watch: '留意', girl: '女仔', boy: '男仔' },
   en: { home: 'Home', records: 'Records', calc: 'Calc', supplies: 'Supplies', nextFeed: 'Next feed', nextPump: "Mum's next pump", overdue: 'overdue', in: 'in', milk: 'Feed', pee: 'Pee', poop: 'Poop', sleep: 'Sleep', ad: 'AD', med: 'Medicine', pump: 'Pump', weight: 'Weight', temp: 'Temp', settings: 'Settings', save: 'Save', cancel: 'Cancel', del: 'Delete', undo: 'Undo', today: 'Today', demo: 'Local demo mode: data stays on this device. Fill in firebase-config.js to sign in and share with family.', fever: 'Fever', watch: 'Watch', girl: 'Girl', boy: 'Boy' },
 };
 const pref = JSON.parse(localStorage.getItem('bb-pref') || '{}');
@@ -35,7 +35,7 @@ function fmtTime(ts) {
 const fmtDur = min => { min = Math.round(Math.abs(min)); const h = Math.floor(min / 60), m = min % 60; return lang() === 'en' ? (h ? `${h}h${m ? ' ' + m + 'm' : ''}` : `${m}m`) : (h ? `${h} 小時${m ? ' ' + m + ' 分' : ''}` : `${m} 分鐘`); };
 
 // ---------- state ----------
-let S = { user: null, family: null, babies: [], records: [], supplies: {}, purchases: [], heights: [], tab: 'home', filter: 'all', calcMl: null, nutriMl: null };
+let S = { menuOpen: false, user: null, family: null, babies: [], records: [], supplies: {}, purchases: [], heights: [], tab: 'home', filter: 'all', calcMl: null, nutriMl: null };
 let fb = null; // firebase handles when configured
 const baby = () => S.babies.find(b => b.id === pref.babyId) || S.babies[0];
 const famSettings = () => Object.assign({ pumpIntervalMin: 240, push: { enabled: false, leadMin: 15 } }, S.family?.settings || {});
@@ -161,49 +161,69 @@ const ICON = {
   weight: svgIcon('<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8.6 10.5a4 4 0 0 1 6.8 0"/><path d="M12 10.2l1.9-2"/>'),
   temp: svgIcon('<path d="M10 4a2 2 0 0 1 4 0v9.3a4.5 4.5 0 1 1-4 0z"/><circle cx="12" cy="17.5" r="1.6"/><path d="M12 15.9V8"/>'),
 };
-function recDesc(r) {
+const POOP_DOT = { '黃色':'#e3b505','芥末色':'#c9a227','綠色':'#6aa84f','啡色':'#8b5a2b','橙色':'#e07b2a','黑色':'#333','紅色':'#d64541','白色/灰色':'#c9c2bd' };
+function recTitle(r) {
+  const en = lang() === 'en';
   switch (r.type) {
-    case 'milk': return r.feedType === 'direct' ? `親餵 ${r.durationMin || ''} 分鐘 ${esc(r.note || '')}` : `${r.feedType === 'formula' ? '配方奶' : '母乳'} ${r.amountMl} ml`;
-    case 'pee': return `尿尿 · ${r.amountLevel || ''}`;
-    case 'poop': return `便便 · ${r.amountLevel || ''} ${r.poopColor || ''} ${r.poopHardness || ''}`;
-    case 'sleep': return r.endAt ? `瞓覺 ${fmtDur((r.endAt - r.occurredAt) / 6e4)}` : '瞓覺中…';
-    case 'ad': return '維他命 AD';
-    case 'medicine': return esc(r.note || '藥物');
-    case 'pump': return `泵奶 ${r.amountMl || ''} ml`;
-    case 'weight': return `體重 ${(r.weightGrams / 1000).toFixed(2)} kg`;
-    case 'temp': return `體溫 ${r.tempC}°C ${r.method || ''}${tempFlag(r.tempC) === 'fever' ? ' · ' + t('fever') : tempFlag(r.tempC) === 'watch' ? ' · ' + t('watch') : ''}`;
+    case 'milk': return r.feedType === 'direct' ? `${en ? 'Direct feed' : '親餵'}${r.durationMin ? ' ' + r.durationMin + (en ? ' min' : ' 分鐘') : ''}`
+      : `${r.feedType === 'formula' ? (en ? 'Formula' : '配方奶') : (en ? 'Breast milk' : '人奶')} ${r.amountMl ?? ''} ml`;
+    case 'pee': return `${t('pee')}${r.amountLevel ? ' · ' + r.amountLevel : ''}`;
+    case 'poop': return `${t('poop')}${r.amountLevel ? ' · ' + r.amountLevel : ''}${r.poopColor ? ' · ' + r.poopColor : ''}${r.poopHardness ? ' · ' + r.poopHardness : ''}`;
+    case 'sleep': return r.endAt ? `${t('sleep')} ${fmtDur((r.endAt - r.occurredAt) / 6e4)}` : (en ? 'Sleeping…' : '瞓覺中…');
+    case 'ad': return en ? 'Vitamin AD' : '維他命 AD';
+    case 'medicine': return esc(r.note || t('med'));
+    case 'pump': return `${t('pump')} ${r.amountMl ?? ''} ml`;
+    case 'weight': return `${t('weight')} ${(r.weightGrams / 1000).toFixed(2)} kg`;
+    case 'temp': return `${t('temp')} ${r.tempC}°C${r.method ? ' · ' + r.method : ''}${tempFlag(r.tempC) === 'fever' ? ' · ' + t('fever') : tempFlag(r.tempC) === 'watch' ? ' · ' + t('watch') : ''}`;
     default: return r.type;
   }
 }
-const recRow = r => {
-  // 泵奶屬媽媽，不顯示 BB 名字；其他紀錄顯示所屬 BB
-  const babyName = r.type === 'pump' ? '' : (S.babies.find(x => x.id === r.babyId)?.name || '');
-  // 建立者名稱若與 BB 名相同（例如註冊時填了 BB 名），泵奶列不顯示，避免誤以為是 BB 名字
-  const creator = r.type === 'pump' && S.babies.some(x => x.name === r.createdByName) ? '' : r.createdByName;
-  const meta = [...new Set([fmtTime(r.occurredAt), babyName, creator].filter(Boolean))].map(esc).join(' · ');
-  return `<button class="row" data-act="editRec" data-id="${r.id}"><span class="ric t-${r.type}">${ICON[r.type] || ''}</span>
-  <span><span class="t">${recDesc(r)}</span><br><span class="d">${meta}</span></span><span class="sp"></span><span class="d">›</span></button>`;
+const relTime = ts => {
+  const m = Math.round((Date.now() - ts) / 6e4), en = lang() === 'en';
+  if (m < 1) return en ? 'just now' : '剛剛';
+  if (m < 60) return en ? `${m} min ago` : `${m} 分鐘前`;
+  if (m < 1440) return en ? `${Math.floor(m / 60)} h ago` : `${Math.floor(m / 60)} 小時前`;
+  const d = Math.floor(m / 1440);
+  return en ? `${d} d ago` : d === 1 ? '昨日' : `${d} 日前`;
 };
-
+const recRow = r => {
+  // 泵奶屬媽媽，不顯示 BB 名字；建立者與 BB 名相同時去重（避免「安安 · 安安」）
+  const babyName = r.type === 'pump' ? '' : (S.babies.find(x => x.id === r.babyId)?.name || '');
+  const creator = r.type === 'pump' && S.babies.some(x => x.name === r.createdByName) ? '' : r.createdByName;
+  const note = r.type === 'medicine' ? '' : (r.note || '');
+  const meta = [...new Set([babyName, creator, note, relTime(r.occurredAt)].filter(Boolean))].map(esc).join(' · ');
+  const dot = r.type === 'poop' && POOP_DOT[r.poopColor] ? `<span class="cdot" style="background:${POOP_DOT[r.poopColor]}"></span>` : '';
+  const flag = r.type === 'temp' ? tempFlag(r.tempC) : '';
+  return `<button class="rrow" data-act="editRec" data-id="${r.id}">
+    <span class="ric round t-${r.type}">${ICON[r.type] || ''}</span>
+    <span class="rmain"><span class="rtitle ${flag === 'fever' ? 'warn' : flag === 'watch' ? 'amber' : ''}">${dot}${recTitle(r)}</span>
+    <span class="rmeta">${meta}</span></span>
+    <span class="rtime">${fmtTime(r.occurredAt)}</span></button>`;
+};
+const recList = rows => rows.length ? `<div class="reclist">${rows.map(recRow).join('')}</div>` : '';
 function todayStats(b) {
   const recs = babyRecords(b.id).filter(r => isToday(r.occurredAt));
-  const sum = (fn) => recs.filter(fn);
-  const milk = sum(r => r.type === 'milk');
-  const temp = sum(r => r.type === 'temp').sort((a, c) => c.occurredAt - a.occurredAt)[0];
-  const wt = sum(r => r.type === 'weight').sort((a, c) => c.occurredAt - a.occurredAt)[0];
-  const ad = sum(r => r.type === 'ad')[0];
-  const sleepMin = sum(r => r.type === 'sleep' && r.endAt).reduce((s, r) => s + (r.endAt - r.occurredAt) / 6e4, 0);
+  const of = ty => recs.filter(r => r.type === ty);
+  const lastOf = ty => of(ty).sort((a, c) => c.occurredAt - a.occurredAt)[0];
+  const milk = of('milk'), lastMilk = lastOf('milk');
+  const temp = lastOf('temp'), wt = lastOf('weight'), ad = lastOf('ad'), med = lastOf('medicine');
+  const sleepRecs = of('sleep'), cur = sleeping(b);
+  const sleepMin = sleepRecs.filter(r => r.endAt).reduce((s2, r) => s2 + (r.endAt - r.occurredAt) / 6e4, 0)
+    + (cur ? (Date.now() - cur.occurredAt) / 6e4 : 0);
   const pump = S.records.filter(r => r.type === 'pump' && isToday(r.occurredAt));
+  const lastPump = [...pump].sort((a, c) => c.occurredAt - a.occurredAt)[0];
+  const cnt = (ty, last) => of(ty).length ? `${of(ty).length} 次${last ? ' · ' + fmtTime(last.occurredAt) : ''}` : '';
   return {
-    milk: milk.length ? `${milk.length} 次 · ${milk.reduce((s, r) => s + (r.amountMl || 0), 0)} ml` : '',
-    pee: sum(r => r.type === 'pee').length ? `${sum(r => r.type === 'pee').length} 次` : '',
-    poop: sum(r => r.type === 'poop').length ? `${sum(r => r.type === 'poop').length} 次` : '',
-    sleep: sleepMin ? fmtDur(sleepMin) : (sleeping(b) ? '瞓覺中' : ''),
+    milk: milk.length ? `${lang() === 'en' ? 'Last' : '已食'} ${fmtTime(lastMilk.occurredAt)} · ${milk.reduce((s2, r) => s2 + (r.amountMl || 0), 0)} ml` : '',
+    pee: cnt('pee', lastOf('pee')), poop: cnt('poop', lastOf('poop')),
+    sleep: cur ? `${lang() === 'en' ? 'Sleeping' : '瞓覺中'} ${fmtDur((Date.now() - cur.occurredAt) / 6e4)}` : (sleepMin ? fmtDur(sleepMin) : ''),
+    sleepingNow: !!cur,
     ad: ad ? fmtTime(ad.occurredAt) : '', adDone: !!ad,
-    med: sum(r => r.type === 'medicine').length ? `${sum(r => r.type === 'medicine').length} 次` : '',
-    pump: pump.length ? `${pump.length} 次 · ${pump.reduce((s, r) => s + (r.amountMl || 0), 0)} ml` : '',
+    med: cnt('medicine', med), medDone: !!med,
+    pump: pump.length ? `${pump.length} 次 · ${pump.reduce((s2, r) => s2 + (r.amountMl || 0), 0)} ml${lastPump ? ' · ' + fmtTime(lastPump.occurredAt) : ''}` : '',
     weight: wt ? `${(wt.weightGrams / 1000).toFixed(2)} kg` : (latestWeight(b.id) ? `${latestWeight(b.id).toFixed(2)} kg` : ''), weightDone: !!wt,
-    temp: temp ? `${temp.tempC}°C` : '', tempDone: !!temp, tempFever: temp && tempFlag(temp.tempC) === 'fever',
+    temp: temp ? `${temp.tempC}°C · ${fmtTime(temp.occurredAt)}` : '', tempDone: !!temp,
+    tempFlag: temp ? tempFlag(temp.tempC) : '',
   };
 }
 const sleeping = b => babyRecords(b.id).find(r => r.type === 'sleep' && !r.endAt);
@@ -213,6 +233,23 @@ function ageText(b) {
   const a = ageOf(b.birthDate);
   if (pref.ageDays) return lang() === 'en' ? `${a.totalDays} days` : `${a.totalDays} 日`;
   return lang() === 'en' ? `${a.months} mo ${a.days} d` : `${a.months} 個月 ${a.days} 日`;
+}
+function menuHtml() {
+  const en = lang() === 'en';
+  const item = (act, lb, extra = '') => `<button class="mitem" data-act="${act}" ${extra}>${lb}</button>`;
+  return `<div class="menu" role="menu">
+    <div class="mrow"><span class="mlabel">${en ? 'Language' : '語言'}</span>
+      <button class="mchip ${lang() === 'zh' ? 'on' : ''}" data-act="lang" data-v="zh">繁體</button>
+      <button class="mchip ${lang() === 'en' ? 'on' : ''}" data-act="lang" data-v="en">EN</button></div>
+    <div class="mrow"><span class="mlabel">${en ? 'Time' : '時間制'}</span>
+      <button class="mchip ${!pref.h12 ? 'on' : ''}" data-act="h12" data-v="0">24 ${en ? 'h' : '小時'}</button>
+      <button class="mchip ${pref.h12 ? 'on' : ''}" data-act="h12" data-v="1">12 ${en ? 'h' : '小時'}</button></div>
+    <div class="msep"></div>
+    ${item('settings', '⚙️ ' + t('settings'))}
+    ${item('importJump', '📥 ' + (en ? 'Import old records' : '匯入舊紀錄'))}
+    ${item('alarmTest', '🔔 ' + (en ? 'Test alarm ring' : '試響鬧鐘'))}
+    ${isConfigured ? item('logout', (en ? 'Sign out' : '登出') + `（${esc(S.user.name)}）`) : ''}
+  </div>`;
 }
 function render() {
   if (!S.family) return;
@@ -224,49 +261,67 @@ function render() {
   ${isConfigured ? '' : `<div class="banner">${t('demo')}</div>`}
   <div id="alarmbar"></div>
   <header>
-    <button class="name" data-act="switcher">${esc(b.name)}</button>
-    <button class="meta" data-act="ageToggle">${ageText(b)} · ${b.gender === 'boy' ? '♂ ' + t('boy') : '♀ ' + t('girl')}${wt ? ` · ${wt.toFixed(2)} kg` : ''}</button>
+    <div class="htitle">
+      <button class="name" data-act="switcher">${esc(b.name)}</button>
+      <button class="age" data-act="ageToggle" title="${lang() === 'en' ? 'Tap to switch age format' : '點按切換年齡格式'}">${ageText(b)}</button>
+      <span class="hmeta">${b.gender === 'boy' ? '♂ ' + t('boy') : '♀ ' + t('girl')}${wt ? ` · ${wt.toFixed(2)} kg` : ''}</span>
+    </div>
     <span class="sp"></span>
-    <button class="iconbtn" data-act="menu">⋮</button>
+    <div class="menuwrap">
+      <button class="iconbtn" data-act="menu" aria-label="menu">⋮</button>
+      ${S.menuOpen ? menuHtml() : ''}
+    </div>
   </header>
   <main>${S.tab === 'home' ? homeHtml(b) : S.tab === 'records' ? recordsHtml(b) : S.tab === 'calc' ? calcHtml(b) : suppliesHtml(b)}</main>
   <nav class="tabs">${[['home', '🏠'], ['records', '📋'], ['calc', '🧮'], ['supplies', '🧺']].map(([k, ic]) =>
     `<button class="${S.tab === k ? 'on' : ''}" data-act="tab" data-tab="${k}"><span class="tic">${ic}</span><span class="tlb">${t(k)}</span>${k === 'supplies' && supAlert ? '<span class="badge">!</span>' : ''}</button>`).join('')}</nav>`;
 }
-function countdownCard(label, nf, line, type) {
-  if (!nf) return `<div class="card count"><div class="clabel"><span class="ric t-${type}">${ICON[type] || ''}</span>${label}</div><div class="big">—</div></div>`;
-  const diff = (nf.dueAt - Date.now()) / 6e4;
-  return `<div class="card count"><div class="clabel"><span class="ric t-${type}">${ICON[type] || ''}</span>${label}</div>
-    <div class="big ${diff < 0 ? 'overdue' : ''}">${fmtTime(nf.dueAt)}</div>
-    <div class="sub ${diff < 0 ? 'overdue' : ''}">${diff < 0 ? t('overdue') + ' ' + fmtDur(diff) : t('in') + ' ' + fmtDur(diff)}</div>
+function countdownCard(label, nf, line) {
+  if (!nf) return `<div class="card count"><div class="clabel">${label}</div><div class="big">—</div></div>`;
+  const diff = (nf.dueAt - Date.now()) / 6e4, over = diff < 0;
+  return `<div class="card count ${over ? 'over' : ''}"><div class="clabel">${label}</div>
+    <div class="big">${fmtTime(nf.dueAt)}</div>
+    <div class="sub strong">${over ? t('overdue') + ' ' + fmtDur(diff) : t('in') + ' ' + fmtDur(diff)}</div>
     ${line ? `<div class="sub">${line}</div>` : ''}</div>`;
 }
 function homeHtml(b) {
-  const st = todayStats(b);
+  const en = lang() === 'en', st = todayStats(b);
   const nf = nextFeed(babyRecords(b.id), babySettings(b));
   const np = nextPump(S.records, famSettings().pumpIntervalMin);
-  const btns = [
-    ['milk', st.milk], ['pee', st.pee], ['poop', st.poop],
-    ['sleep', st.sleep], ['ad', st.ad, st.adDone], ['medicine', st.med],
-    ['pump', st.pump], ['weight', st.weight, st.weightDone], ['temp', st.temp, st.tempDone, st.tempFever],
-  ];
+  const alarmOn = pref.alarm !== false;
+  const audioReady = !!(sound.ctx && sound.ctx.state === 'running');
+  const alarmDesc = !alarmOn ? (en ? 'Off' : '已關閉')
+    : audioReady ? (en ? 'Rings & vibrates when due (app open)' : '夠鐘響鈴震動（App 開啟時）')
+    : (en ? 'Tap “Test ring” once to enable sound' : '先㩒「試響」啟用聲音，夠鐘先會響');
+  const tile = (k, sub, cls = '', badge = '') => `<button class="qbtn t-${k} ${cls}" data-act="quick" data-type="${k}">
+     ${badge}<div class="ic">${ICON[k]}</div><div class="lb">${t(k === 'medicine' ? 'med' : k)}</div>
+     <div class="st">${sub || ''}</div></button>`;
+  const doneBadge = '<span class="qbadge ok">✓</span>';
   const today = babyRecords(b.id).concat(S.records.filter(r => r.type === 'pump'))
     .filter(r => isToday(r.occurredAt)).sort((a, c) => c.occurredAt - a.occurredAt);
   return `<div class="cards">
-    ${countdownCard(t('nextFeed'), nf, feedLine(nf, lang()), 'milk')}
-    ${countdownCard(t('nextPump'), np, np ? (lang() === 'en' ? `${(Math.round(np.elapsedH * 10) / 10)}h ago` : `已過 ${Math.round(np.elapsedH * 10) / 10} 小時`) : '', 'pump')}
+    ${countdownCard(t('nextFeed'), nf, feedLine(nf, lang()))}
+    ${countdownCard(t('nextPump'), np, np ? (en ? `${(Math.round(np.elapsedH * 10) / 10)}h ago` : `已過 ${Math.round(np.elapsedH * 10) / 10} 小時`) : '')}
   </div>
   <div class="card alarmcard">
     <span class="alarm-ic">🔔</span>
-    <span class="alarm-tx"><span class="t">${lang() === 'en' ? 'Alarm' : '鬧鐘提醒'}</span><br><span class="d">${lang() === 'en' ? 'Rings while the app is open' : 'App 開啟時夠鐘響鈴'}</span></span>
-    <button class="chip" data-act="alarmTest">${lang() === 'en' ? 'Test ring' : '測試鈴聲'}</button>
-    <button class="switch ${pref.alarm !== false ? 'on' : ''}" data-act="alarmToggle" role="switch" aria-checked="${pref.alarm !== false}" aria-label="${lang() === 'en' ? 'Alarm' : '鬧鐘提醒'}"><span class="knob"></span></button>
+    <span class="alarm-tx"><span class="t">${en ? 'Alarm reminder' : '鬧鐘提醒'}</span><br><span class="d">${alarmDesc}</span></span>
+    <button class="pillbtn" data-act="alarmTest">${en ? 'Test ring' : '試響'}</button>
+    <button class="switch ${alarmOn ? 'on' : ''}" data-act="alarmToggle" role="switch" aria-checked="${alarmOn}" aria-label="${en ? 'Alarm reminder' : '鬧鐘提醒'}"><span class="knob">${alarmOn ? (en ? 'ON' : '開') : (en ? 'OFF' : '關')}</span></button>
   </div>
-  <div class="grid">${btns.map(([k, s, done, fever]) =>
-    `<button class="qbtn t-${k} ${done ? 'done' : ''} ${fever ? 'fever' : ''}" data-act="quick" data-type="${k}">
-     <div class="ic">${ICON[k]}${k === 'sleep' && sound.playing ? ' 🎵' : ''}</div><div class="lb">${t(k === 'medicine' ? 'med' : k)}</div><div class="st">${s || ''}</div></button>`).join('')}
+  <div class="grid">
+    ${tile('milk', st.milk)}
+    ${tile('pee', st.pee)}
+    ${tile('poop', st.poop)}
+    ${tile('sleep', st.sleep, st.sleepingNow ? 'sleeping' : '', sound.playing ? '<span class="qbadge music">🎵</span>' : '')}
+    ${tile('ad', st.ad, st.adDone ? 'done' : 'dim', st.adDone ? doneBadge : '')}
+    ${tile('pump', st.pump)}
+    ${tile('weight', st.weight, st.weightDone ? 'done' : 'dim', st.weightDone ? doneBadge : '')}
+    ${tile('medicine', st.med, st.medDone ? '' : 'dim')}
+    ${tile('temp', st.temp, st.tempFlag === 'fever' ? 'fever' : st.tempFlag === 'watch' ? 'watch' : st.tempDone ? 'done' : 'dim',
+      st.tempFlag === 'fever' ? '<span class="qbadge fever">!</span>' : st.tempFlag === 'watch' ? '<span class="qbadge watch">!</span>' : st.tempDone ? doneBadge : '')}
   </div>
-  <h3>${t('today')}</h3>${today.length ? today.map(recRow).join('') : `<p class="muted">—</p>`}`;
+  <h3>${t('today')}</h3>${today.length ? recList(today) : `<p class="muted">—</p>`}`;
 }
 function recordsHtml(b) {
   const types = ['all', 'milk', 'pee', 'poop', 'sleep', 'ad', 'medicine', 'pump', 'weight', 'temp'];
@@ -291,20 +346,36 @@ function recordsHtml(b) {
     : lang() === 'en' ? `${chartLabel} last 7 days (${chartMl ? 'ml' : 'count'})`
     : `近 7 日${chartLabel}${chartMl ? ' (ml)' : '（次）'}`;
   const milkAvg = Math.round(last7.reduce((s, d) => s + chartVal(d), 0) / 7);
-  const milkSel = chartType === 'milk' ? `<div class="chips">${[['all', lang() === 'en' ? 'All' : '全部奶'], ['formula', lang() === 'en' ? 'Formula' : '配方奶'], ['breast', lang() === 'en' ? 'Breast milk' : '人奶']].map(([k, lb]) => `<button class="chip ${milkType === k ? 'on' : ''}" data-act="milkType" data-v="${k}">${lb}</button>`).join('')}</div>
+  const milkSel = chartType === 'milk' ? `<div class="chips small">${[['all', lang() === 'en' ? 'All' : '全部奶'], ['formula', lang() === 'en' ? 'Formula' : '配方奶'], ['breast', lang() === 'en' ? 'Breast milk' : '人奶']].map(([k, lb]) => `<button class="chip ${milkType === k ? 'on' : ''}" data-act="milkType" data-v="${k}">${lb}</button>`).join('')}</div>
   <p class="muted">${lang() === 'en' ? `Avg ${milkAvg} ml/day` : `平均 ${milkAvg} ml/日`}</p>` : '';
   const chartSvg = `<svg viewBox="0 0 300 90" width="100%">${last7.map((d, i) => { const v = chartVal(d), h = v / chartMax * 54; return `<rect x="${i * 43 + 6}" y="${75 - h}" width="30" height="${h}" rx="4" fill="var(--ic-${chartType})" opacity="0.75"/><text x="${i * 43 + 21}" y="88" font-size="9" text-anchor="middle" fill="var(--sub)">${d.getDate()}</text><text x="${i * 43 + 21}" y="${70 - h}" font-size="9" text-anchor="middle" fill="var(--sub)">${v || ''}</text>`; }).join('')}</svg>`;
   const temps = babyRecords(b.id).filter(r => r.type === 'temp' && r.occurredAt > Date.now() - 7 * 864e5).sort((a, c) => a.occurredAt - c.occurredAt);
   const tempSvg = temps.length > 1 ? `<svg viewBox="0 0 300 80" width="100%">${[38, 37.5].map(v => `<line x1="0" x2="300" y1="${80 - (v - 36) * 30}" y2="${80 - (v - 36) * 30}" stroke="${v === 38 ? '#d33' : '#fa0'}" stroke-dasharray="4"/><text x="2" y="${76 - (v - 36) * 30}" font-size="9" fill="#999">${v}</text>`).join('')}
     <polyline fill="none" stroke="#e86a5e" stroke-width="2" points="${temps.map(r => `${(r.occurredAt - (Date.now() - 7 * 864e5)) / (7 * 864e5) * 300},${Math.max(4, Math.min(76, 80 - (r.tempC - 36) * 30))}`).join(' ')}"/></svg>` : '';
   const tempMain = chartType === 'temp' && tempSvg;
-  return `<div class="chips">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (lang() === 'en' ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
-  <h3>${tempMain ? (lang() === 'en' ? 'Temperature last 7 days' : '近 7 日體溫') : chartTitle}</h3>
+  const en = lang() === 'en', st = todayStats(b);
+  const latestTemp = babyRecords(b.id).filter(r => r.type === 'temp').sort((a, c) => c.occurredAt - a.occurredAt)[0];
+  const tf = latestTemp ? tempFlag(latestTemp.tempC) : '';
+  const tempCard = latestTemp ? `<div class="card tempcard ${tf}">
+      <span class="ric round t-temp">${ICON.temp}</span>
+      <span class="rmain"><span class="rtitle">${en ? 'Latest temperature' : '最新體溫'} ${latestTemp.tempC}°C${tf === 'fever' ? ' · ' + t('fever') : tf === 'watch' ? ' · ' + t('watch') : ''}</span>
+      <span class="rmeta">${esc(latestTemp.method || '')} · ${new Date(latestTemp.occurredAt).toLocaleDateString(en ? 'en-GB' : 'zh-Hant')} ${fmtTime(latestTemp.occurredAt)} · ${relTime(latestTemp.occurredAt)}</span></span>
+    </div>` : '';
+  const statCells = [['milk', st.milk], ['pee', st.pee], ['poop', st.poop], ['sleep', st.sleep], ['ad', st.ad],
+    ['pump', st.pump], ['weight', st.weight], ['medicine', st.med], ['temp', st.temp]];
+  const statsCard = `<h3>${en ? "Today's statistics" : '今日統計'}</h3><div class="card statgrid">${statCells.map(([k, v]) =>
+    `<div class="statcell ${v ? '' : 'dim'}"><span class="ric round t-${k}">${ICON[k]}</span>
+     <span class="slb">${t(k === 'medicine' ? 'med' : k)}</span><span class="svl">${v || '—'}</span></div>`).join('')}</div>`;
+  return `${tempCard}${statsCard}
+  <div class="charthead"><h3>${tempMain ? (en ? 'Temperature last 7 days' : '近 7 日體溫') : chartTitle}</h3></div>
+  <div class="chips small right">${types.map(k => `<button class="chip ${S.filter === k ? 'on' : ''}" data-act="filter" data-f="${k}">${k === 'all' ? (en ? 'All' : '全部') : t(k === 'medicine' ? 'med' : k)}</button>`).join('')}</div>
+  <div class="card chartcard">
   ${tempMain ? '' : milkSel}
   ${tempMain ? tempSvg : chartSvg}
-  ${!tempMain && chartType === 'milk' && milkType !== 'formula' ? `<p class="muted">${lang() === 'en' ? 'Direct feeds not counted (no ml).' : '親餵不計 ml。'}</p>` : ''}
-  ${tempSvg && !tempMain ? `<h3>${lang() === 'en' ? 'Temperature 7 days' : '近 7 日體溫'}</h3>${tempSvg}` : ''}
-  ${Object.entries(groups).map(([d, rs]) => `<h3>${d}</h3>${rs.map(recRow).join('')}`).join('') || '<p class="muted">—</p>'}`;
+  ${!tempMain && chartType === 'milk' && milkType !== 'formula' ? `<p class="muted">${en ? 'Direct feeds not counted (no ml).' : '親餵不計 ml。'}</p>` : ''}
+  </div>
+  ${tempSvg && !tempMain ? `<h3>${en ? 'Temperature 7 days' : '近 7 日體溫'}</h3><div class="card chartcard">${tempSvg}</div>` : ''}
+  ${Object.entries(groups).map(([d, rs]) => `<h3>${d}</h3>${recList(rs)}`).join('') || '<p class="muted">—</p>'}`;
 }
 function calcHtml(b) {
   const wt = latestWeight(b.id), a = ageOf(b.birthDate);
@@ -322,7 +393,7 @@ function calcHtml(b) {
   <input type="range" min="30" max="300" step="10" value="${ml}" data-act-input="calcMl">
   <div class="card"><div class="sub">${plan.feedsPerDay} ${lang() === 'en' ? 'feeds/day' : '次/日'} · ${lang() === 'en' ? 'every' : '間隔'} ${plan.intervalH} ${lang() === 'en' ? 'h' : '小時'} · ${plan.dailyMl} ml/${lang() === 'en' ? 'day' : '日'}</div>
   <button class="primary" data-act="applyInterval" data-min="${Math.round(plan.intervalH * 60)}">${lang() === 'en' ? 'Apply suggested interval' : '套用建議間隔'}</button></div>
-  ${plans.map(([name, m]) => { const p = perFeedPlan(m, sug.dailyMid); return `<button class="row" data-act="calcPlan" data-ml="${m}"><span class="t">${name}</span><span class="d">${m} ml × ${p.feedsPerDay} · ${p.intervalH}h</span></button>`; }).join('')}` + nutritionHtml(b);
+  <div class="plangrid">${plans.map(([name, m]) => { const p = perFeedPlan(m, sug.dailyMid); return `<button class="plantile ${m === ml ? 'on' : ''}" data-act="calcPlan" data-ml="${m}"><span class="pt">${name}</span><span class="pv">${m} ml</span><span class="pd">× ${p.feedsPerDay} · ${p.intervalH} ${lang() === 'en' ? 'h' : '小時'}</span></button>`; }).join('')}</div>` + nutritionHtml(b);
 }
 
 // ---------- formula nutrition & supplementation ----------
@@ -387,74 +458,88 @@ function suppliesHtml(b) {
   const stat = days => { const rs = formula.filter(r => !days || r.occurredAt > Date.now() - days * 864e5); const ml = rs.reduce((s, r) => s + (r.amountMl || 0), 0); return { ml, n: rs.length, avg: rs.length ? Math.round(ml / rs.length) : 0, powder: Math.round(ml * 0.13), cans: (ml * 0.13 / 800).toFixed(1) }; };
   const purchases = S.purchases.filter(p => p.babyId === b.id).sort((x, y) => y.at - x.at);
   const spent = purchases.reduce((s, p) => s + (p.price || 0), 0);
-  const row = (label, val, cls = '') => `<div class="row"><span class="t">${label}</span><span class="sp"></span><span class="${cls}">${val}</span></div>`;
+  const row = (label, val, cls = '') => `<div class="kvrow"><span class="k">${label}</span><span class="v ${cls}">${val}</span></div>`;
+  const cardRows = rows => `<div class="card kvcard">${rows.join('')}</div>`;
   return `
   <h3>${lang() === 'en' ? 'Formula & diapers' : '奶粉與尿片'}</h3>
-  ${row(lang() === 'en' ? 'Current' : '現用', `${esc(sup.brand)} ${sup.stage} 號 · ${sup.diaperSize}`)}
-  ${row(lang() === 'en' ? 'Suitable now (age/weight)' : '現時適合（月齡/體重）', `${stage} 號 · ${size}`)}
-  ${row(lang() === 'en' ? 'Next stage from' : '下一階段日期', nextStageDate.toLocaleDateString('zh-Hant'))}
+  ${cardRows([row(lang() === 'en' ? 'Current' : '現用', `${esc(sup.brand)} ${sup.stage} 號 · ${sup.diaperSize}`),
+    row(lang() === 'en' ? 'Suitable now (age/weight)' : '現時適合（月齡/體重）', `${stage} 號 · ${size}`),
+    row(lang() === 'en' ? 'Next stage from' : '下一階段日期', nextStageDate.toLocaleDateString('zh-Hant'))])}
   <p class="muted">${lang() === 'en' ? 'Reference ranges; packaging prevails. One month before a switch, avoid overstocking the old stage/size.' : '參考範圍，以包裝說明為準；轉階段前一個月避免囤積舊段數/尺碼。'}</p>
   <button class="ghost" data-act="editSupplies">${lang() === 'en' ? 'Edit supplies & stock' : '編輯物資與存貨'}</button>
   <h3>${lang() === 'en' ? 'Stock' : '存貨'}</h3>
-  ${sd.cansLeft === null ? `<p class="muted">${lang() === 'en' ? 'Stock not set yet.' : '尚未設定存貨。'}</p>` :
-    row(lang() === 'en' ? 'Formula' : '奶粉', `${sd.cansLeft.toFixed(1)} 罐${sd.formulaDays !== null ? ` · 約 ${sd.formulaDays} 日` : ''}`, sd.formulaDays !== null && sd.formulaDays < 7 ? 'warn' : '')}
-  ${sd.diapersLeft === null ? '' : row(lang() === 'en' ? 'Diapers (est.)' : '尿片（估算）', `${sd.diapersLeft} 片${sd.diaperDays !== null ? ` · 約 ${sd.diaperDays} 日` : ''}`, sd.diaperDays !== null && sd.diaperDays < 7 ? 'warn' : '')}
+  ${cardRows([
+    sd.cansLeft === null ? row(lang() === 'en' ? 'Formula' : '奶粉', lang() === 'en' ? 'Stock not set yet' : '尚未設定存貨')
+      : row(lang() === 'en' ? 'Formula' : '奶粉', `${sd.cansLeft.toFixed(1)} 罐${sd.formulaDays !== null ? ` · 約 ${sd.formulaDays} 日` : ''}`, sd.formulaDays !== null && sd.formulaDays < 7 ? 'warn' : ''),
+    ...(sd.diapersLeft === null ? [] : [row(lang() === 'en' ? 'Diapers (est.)' : '尿片（估算）', `${sd.diapersLeft} 片${sd.diaperDays !== null ? ` · 約 ${sd.diaperDays} 日` : ''}`, sd.diaperDays !== null && sd.diaperDays < 7 ? 'warn' : '')]),
+  ])}
   <div class="chips"><button class="chip" data-act="stockAdj" data-k="cans" data-d="1">奶粉 +1 罐</button>
   <button class="chip" data-act="stockAdj" data-k="packs" data-d="1">尿片 +1 包</button></div>
   <h3>${lang() === 'en' ? 'Clothing' : '衣服尺寸'}</h3>
-  ${row(lang() === 'en' ? 'Recommended' : '建議尺寸', cloth + (sup.clothing ? `（現用 ${esc(sup.clothing)}）` : ''))}
+  ${cardRows([row(lang() === 'en' ? 'Recommended' : '建議尺寸', cloth + (sup.clothing ? `（現用 ${esc(sup.clothing)}）` : ''))])}
   <div class="chips"><button class="chip" data-act="addHeight">${lang() === 'en' ? 'Record height' : '記錄身高'}</button></div>
-  ${heights.map(h => `<div class="row"><span>${new Date(h.at).toLocaleDateString('zh-Hant')} · ${h.cm} cm</span><span class="sp"></span><button class="chip" data-act="delHeight" data-id="${h.id}">${t('del')}</button></div>`).join('')}
+  ${heights.length ? `<div class="reclist">${heights.map(h => `<div class="rrow static"><span class="rmain"><span class="rtitle">${h.cm} cm</span><span class="rmeta">${new Date(h.at).toLocaleDateString('zh-Hant')}</span></span><button class="chip small" data-act="delHeight" data-id="${h.id}">${t('del')}</button></div>`).join('')}</div>` : ''}
   <h3>${lang() === 'en' ? 'Formula stats' : '奶粉統計'}</h3>
-  ${[[lang() === 'en' ? 'Today' : '今日', 1], ['7 日', 7], ['30 日', 30], [lang() === 'en' ? 'All time' : '全部', 0]].map(([lb, d]) => { const s = stat(d); return row(lb, `${s.ml} ml · ${s.n} 次 · 平均 ${s.avg} ml · 約 ${s.powder}g / ${s.cans} 罐`); }).join('')}
+  ${cardRows([[lang() === 'en' ? 'Today' : '今日', 1], ['7 日', 7], ['30 日', 30], [lang() === 'en' ? 'All time' : '全部', 0]].map(([lb, d]) => { const s = stat(d); return row(lb, `${s.ml} ml · ${s.n} 次 · 平均 ${s.avg} ml · 約 ${s.powder}g / ${s.cans} 罐`); }))}
   <h3>${lang() === 'en' ? 'Purchases' : '買入紀錄'}</h3>
-  ${row(lang() === 'en' ? 'Total' : '總計', `${purchases.reduce((s, p) => s + p.cans, 0)} 罐 · MOP ${spent}`)}
-  ${purchases.map(p => `<div class="row"><span>${new Date(p.at).toLocaleDateString('zh-Hant')} · ${p.cans} 罐${p.price ? ` · MOP ${p.price}` : ''} ${esc(p.note || '')}</span><span class="sp"></span><button class="chip" data-act="delPurchase" data-id="${p.id}">${t('del')}</button></div>`).join('')}
+  ${cardRows([row(lang() === 'en' ? 'Total' : '總計', `${purchases.reduce((s, p) => s + p.cans, 0)} 罐 · MOP ${spent}`)])}
+  ${purchases.length ? `<div class="reclist">${purchases.map(p => `<div class="rrow static"><span class="rmain"><span class="rtitle">${p.cans} 罐${p.price ? ` · MOP ${p.price}` : ''}</span><span class="rmeta">${new Date(p.at).toLocaleDateString('zh-Hant')}${p.note ? ' · ' + esc(p.note) : ''}</span></span><button class="chip small" data-act="delPurchase" data-id="${p.id}">${t('del')}</button></div>`).join('')}</div>` : ''}
   <button class="ghost" data-act="addPurchase">${lang() === 'en' ? 'Add purchase' : '新增買入'}</button>`;
 }
 
 // ---------- sheets ----------
-const sheet = html => { const el = $('#sheet'); el.innerHTML = `<div class="panel">${html}</div>`; el.classList.remove('hidden'); };
+const sheet = html => { const el = $('#sheet'); el.innerHTML = `<div class="panel"><div class="grab"></div>${html}</div>`; el.classList.remove('hidden'); };
+const sheetHead = (type, title) => `<div class="sheethead"><span class="ric round t-${type}">${ICON[type] || ''}</span><h3>${title}</h3><span class="sp"></span><button class="iconbtn" data-act="close" aria-label="close">✕</button></div>`;
 const closeSheet = () => $('#sheet').classList.add('hidden');
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
-const chips = (name, opts, val) => `<div class="chips" data-chips="${name}">${opts.map(o => `<button type="button" class="chip ${o === val ? 'on' : ''}" data-chip="${esc(o)}">${esc(o)}</button>`).join('')}</div>`;
+const chips = (name, opts, val) => `<div class="chips" data-chips="${name}">${opts.map(o => {
+  const [v, lb] = Array.isArray(o) ? o : [o, o];
+  const dot = name === 'poopColor' && POOP_DOT[v] ? `<span class="cdot" style="background:${POOP_DOT[v]}"></span>` : '';
+  return `<button type="button" class="chip ${v === val ? 'on' : ''}" data-chip="${esc(v)}">${dot}${esc(lb)}</button>`;
+}).join('')}</div>`;
 const chipVal = name => document.querySelector(`[data-chips="${name}"] .chip.on`)?.dataset.chip;
 
 function babyForm(b = {}) {
   return `<label>名稱</label><input id="b-name" value="${esc(b.name || '')}">
   <label>出生日期</label><input id="b-birth" type="date" value="${b.birthDate || new Date().toISOString().slice(0, 10)}">
-  <label>性別</label>${chips('gender', ['girl', 'boy'], b.gender || 'girl')}
+  <label>性別</label>${chips('gender', [['girl', '♀ ' + t('girl')], ['boy', '♂ ' + t('boy')]], b.gender || 'girl')}
   <button class="primary" data-act="saveBaby" data-id="${b.id || ''}">${t('save')}</button>
   ${b.id && S.babies.length > 1 ? `<button class="danger" data-act="deleteBaby" data-id="${b.id}">${t('del')}</button>` : ''}`;
 }
 function quickSheet(type, existing) {
-  const b = baby(), r = existing || { type, occurredAt: Date.now() };
+  const b = baby(), r = existing || { type, occurredAt: Date.now() }, en = lang() === 'en';
   const last = k => [...S.records].filter(x => x.type === type && x[k]).sort((a, c) => c.occurredAt - a.occurredAt)[0]?.[k];
+  const bigNum = (id, val, unit, attrs = '') => `<div class="bignum"><input id="${id}" type="number" inputmode="decimal" value="${val}" ${attrs}><span class="unit">${unit}</span></div>`;
   let body = '';
-  if (type === 'milk') body = `<label>種類</label>${chips('feedType', ['formula', 'breast', 'direct'], r.feedType || 'formula')}
-    <label>奶量 ml（親餵填分鐘於備註或下方）</label><input id="f-ml" type="number" inputmode="numeric" value="${r.amountMl || babySettings(b).standardMl}">
-    <label>親餵分鐘</label><input id="f-min" type="number" inputmode="numeric" value="${r.durationMin || ''}">
-    <label>備註（左/右）</label><input id="f-note" value="${esc(r.note || '')}">`;
-  else if (type === 'pee') body = `<label>分量</label>${chips('amountLevel', ['少', '中', '多'], r.amountLevel || last('amountLevel') || '中')}`;
-  else if (type === 'poop') body = `<label>分量</label>${chips('amountLevel', ['少', '中', '多'], r.amountLevel || last('amountLevel') || '中')}
-    <label>顏色</label>${chips('poopColor', ['黃色', '芥末色', '綠色', '啡色', '橙色', '黑色', '紅色', '白色/灰色'], r.poopColor || last('poopColor') || '黃色')}
-    <label>硬度</label>${chips('poopHardness', ['水狀', '糊狀', '軟', '成形', '硬'], r.poopHardness || last('poopHardness') || '糊狀')}`;
+  if (type === 'milk') body = `<label>${en ? 'Type' : '種類'}</label>${chips('feedType', [['formula', en ? 'Formula' : '配方奶'], ['breast', en ? 'Breast milk' : '人奶'], ['direct', en ? 'Direct' : '親餵']], r.feedType || 'formula')}
+    <label>${en ? 'Amount' : '奶量'}</label>${bigNum('f-ml', r.amountMl || babySettings(b).standardMl, 'ml', 'inputmode="numeric"')}
+    <div class="chips small">${[60, 90, 120, 150, 180].map(m => `<button type="button" class="chip" data-act="mlPick" data-ml="${m}">${m} ml</button>`).join('')}</div>
+    <label>${en ? 'Direct-feed minutes' : '親餵分鐘'}</label>${bigNum('f-min', r.durationMin || '', en ? 'min' : '分鐘', 'inputmode="numeric"')}
+    <label>${en ? 'Note (left/right)' : '備註（左/右）'}</label><input id="f-note" value="${esc(r.note || '')}" placeholder="${en ? 'e.g. left 15 min / right 15 min' : '例如：左15分鐘 / 右15分鐘'}">`;
+  else if (type === 'pee') body = `<label>${en ? 'Amount' : '分量'}</label>${chips('amountLevel', ['少', '中', '多'], r.amountLevel || last('amountLevel') || '中')}`;
+  else if (type === 'poop') body = `<label>${en ? 'Amount' : '分量'}</label>${chips('amountLevel', ['少', '中', '多'], r.amountLevel || last('amountLevel') || '中')}
+    <label>${en ? 'Colour' : '顏色'}</label>${chips('poopColor', ['黃色', '芥末色', '綠色', '啡色', '橙色', '黑色', '紅色', '白色/灰色'], r.poopColor || last('poopColor') || '黃色')}
+    <label>${en ? 'Consistency' : '硬度'}</label>${chips('poopHardness', ['水狀', '糊狀', '軟', '成形', '硬'], r.poopHardness || last('poopHardness') || '糊狀')}`;
   else if (type === 'sleep') {
     const cur = sleeping(b);
-    body = cur && !existing ? `<p>瞓覺中，自 ${fmtTime(cur.occurredAt)}（${fmtDur((Date.now() - cur.occurredAt) / 6e4)}）</p>
-      <button class="primary" data-act="wake" data-id="${cur.id}">醒了，結束瞓覺</button>` : `
-      <button class="primary" data-act="sleepStart">開始瞓覺</button>
-      <button class="ghost" data-act="sleepStartMusic">開始瞓覺 + 音樂</button>`;
+    body = cur && !existing ? `<p class="sleepnow">🌙 ${en ? 'Sleeping since' : '瞓覺中，自'} ${fmtTime(cur.occurredAt)}（${fmtDur((Date.now() - cur.occurredAt) / 6e4)}）</p>
+      <button class="primary" data-act="wake" data-id="${cur.id}">${en ? 'Awake — end sleep' : '醒了，結束瞓覺'}</button>` : `
+      <button class="primary" data-act="sleepStart">${en ? 'Start sleep' : '開始瞓覺'}</button>
+      <button class="ghost" data-act="sleepStartMusic">🎵 ${en ? 'Start sleep + music' : '開始瞓覺 + 音樂'}</button>`;
     body += soundHtml();
   }
-  else if (type === 'medicine') body = `<label>藥物名稱</label><input id="f-note" value="${esc(r.note || '乳糖酶')}">`;
-  else if (type === 'pump') body = `<label>泵奶量 ml</label><input id="f-ml" type="number" inputmode="numeric" value="${r.amountMl || ''}">`;
-  else if (type === 'weight') body = `<label>體重 kg</label><input id="f-kg" type="number" step="0.01" inputmode="decimal" value="${r.weightGrams ? r.weightGrams / 1000 : ''}">`;
-  else if (type === 'temp') body = `<label>體溫 °C</label><input id="f-temp" type="number" step="0.1" min="34" max="43" inputmode="decimal" value="${r.tempC || '36.8'}">
-    <label>量度方式</label>${chips('method', ['額頭', '耳溫', '腋下', '肛溫'], r.method || '額頭')}
-    <p class="muted">≥38.0°C 為發燒；3 個月以下嬰兒發燒應盡快求醫。本紀錄不能代替診斷。</p>`;
-  sheet(`<h3><span class="ric t-${type}">${ICON[type]}</span> ${t(type === 'medicine' ? 'med' : type)}</h3>${body}
-    ${type === 'sleep' && !existing ? '' : `<label>時間</label>${dtControl(r.occurredAt)}
+  else if (type === 'ad') body = `<p class="muted">${en ? 'Record one vitamin AD dose.' : '記錄一次維他命 AD。'}</p>`;
+  else if (type === 'medicine') body = `<label>${en ? 'Medicine' : '藥物名稱'}</label><input id="f-note" value="${esc(r.note || '乳糖酶')}">
+    <div class="chips small">${['乳糖酶', '維他命 D3', '益生菌', '退燒藥'].map(m => `<button type="button" class="chip" data-act="medPick" data-v="${m}">${m}</button>`).join('')}</div>`;
+  else if (type === 'pump') body = `<label>${en ? 'Pumped amount' : '泵奶量'}</label>${bigNum('f-ml', r.amountMl || '', 'ml', 'inputmode="numeric"')}
+    <div class="chips small">${[30, 60, 90, 120].map(m => `<button type="button" class="chip" data-act="mlPick" data-ml="${m}">${m} ml</button>`).join('')}</div>`;
+  else if (type === 'weight') body = `<label>${en ? 'Weight' : '體重'}</label>${bigNum('f-kg', r.weightGrams ? r.weightGrams / 1000 : '', 'kg', 'step="0.01"')}`;
+  else if (type === 'temp') body = `<label>${en ? 'Temperature' : '體溫'}</label>${bigNum('f-temp', r.tempC || '36.8', '°C', 'step="0.1" min="34" max="43"')}
+    <label>${en ? 'Method' : '量度方式'}</label>${chips('method', ['額頭', '耳溫', '腋下', '肛溫'], r.method || '額頭')}
+    <p class="muted">${en ? '≥38.0°C is fever, 37.5–37.9°C watch. Under 3 months with fever: seek care promptly. Record only, not a diagnosis.'
+      : '≥38.0°C 為發燒，37.5–37.9°C 為留意；3 個月以下嬰兒發燒應盡快求醫。本紀錄不能代替診斷。'}</p>`;
+  sheet(`${sheetHead(type, t(type === 'medicine' ? 'med' : type))}${body}
+    ${type === 'sleep' && !existing ? '' : `<label>${en ? 'Time' : '時間'}</label>${dtControl(r.occurredAt)}
     <button class="primary" data-act="saveRec" data-type="${type}" data-id="${r.id || ''}">${t('save')}</button>`}
     ${existing ? `<button class="danger" data-act="deleteRec" data-id="${r.id}">${t('del')}</button>` : ''}
     <button class="ghost" data-act="close">${t('cancel')}</button>`);
@@ -570,18 +655,6 @@ async function runImport(d, statusEl) {
   return { records: d.records.length, total: writes.length };
 }
 
-function menuSheet() {
-  sheet(`<h3>⋮</h3>
-  <div class="chips"><button class="chip ${lang() === 'zh' ? 'on' : ''}" data-act="lang" data-v="zh">繁體中文</button>
-  <button class="chip ${lang() === 'en' ? 'on' : ''}" data-act="lang" data-v="en">English</button>
-  <button class="chip ${!pref.h12 ? 'on' : ''}" data-act="h12" data-v="0">24 小時</button>
-  <button class="chip ${pref.h12 ? 'on' : ''}" data-act="h12" data-v="1">12 小時</button></div>
-  <button class="ghost" data-act="settings">${t('settings')}</button>
-  <button class="ghost" data-act="importJump">📥 ${lang() === 'en' ? 'Import old records' : '匯入舊紀錄'}</button>
-  <button class="ghost" data-act="alarmTest">${lang() === 'en' ? 'Test alarm ring' : '測試鬧鐘鈴聲'}</button>
-  ${isConfigured ? `<button class="ghost" data-act="logout">登出（${esc(S.user.name)}）</button>` : ''}
-  <button class="ghost" data-act="close">${t('cancel')}</button>`);
-}
 function settingsSheet() {
   const b = baby(), bs = babySettings(b), fs = famSettings();
   sheet(`<h3>${t('settings')} · ${esc(b.name)}</h3>
@@ -628,7 +701,7 @@ function settingsSheet() {
 }
 function switcherSheet() {
   sheet(`<h3>${lang() === 'en' ? 'Switch baby' : '切換寶寶'}</h3>
-  ${S.babies.map(b => `<button class="row" data-act="pickBaby" data-id="${b.id}"><span class="t">${esc(b.name)}</span><span class="d">${ageText(b)} · ${b.gender === 'boy' ? '♂' : '♀'}</span>${baby()?.id === b.id ? '<span class="sp"></span>✓' : ''}</button>`).join('')}
+  <div class="reclist">${S.babies.map(b => `<button class="rrow" data-act="pickBaby" data-id="${b.id}"><span class="rmain"><span class="rtitle">${esc(b.name)}</span><span class="rmeta">${ageText(b)} · ${b.gender === 'boy' ? '♂ ' + t('boy') : '♀ ' + t('girl')}</span></span>${baby()?.id === b.id ? '<span class="qbadge ok inline">✓</span>' : ''}</button>`).join('')}</div>
   <button class="ghost" data-act="addBaby">＋ ${lang() === 'en' ? 'Add baby (twins/triplets)' : '新增寶寶（雙胞胎/三胞胎）'}</button>
   <button class="ghost" data-act="close">${t('cancel')}</button>`);
 }
@@ -696,7 +769,7 @@ function playSound() {
 let alarmState = { snoozeUntil: 0, ringing: false, lastRing: 0 };
 function ringOnce() {
   try {
-    const ctx = sound.ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = sound.ctx ||= new (window.AudioContext || window.webkitAudioContext)(); ctx.resume?.();
     const o = ctx.createOscillator(), g = ctx.createGain();
     o.frequency.value = 880; g.gain.value = 0.25; o.connect(g); g.connect(ctx.destination);
     o.start(); o.stop(ctx.currentTime + 0.6);
@@ -720,6 +793,7 @@ setInterval(() => { if (S.family && baby()) { checkAlarm(); if (S.tab === 'home'
 
 // ---------- actions ----------
 document.addEventListener('click', async e => {
+  if (S.menuOpen && !e.target.closest('.menuwrap')) { S.menuOpen = false; render(); }
   const chip = e.target.closest('[data-chip]');
   if (chip) { chip.parentElement.querySelectorAll('.chip').forEach(c => c.classList.remove('on')); chip.classList.add('on'); return; }
   const el = e.target.closest('[data-act]'); if (!el) return;
@@ -747,12 +821,12 @@ document.addEventListener('click', async e => {
       S.babies = S.babies.filter(x => x.id !== el.dataset.id);
       pref.babyId = S.babies[0]?.id; savePref(); await store.deleteBaby(el.dataset.id); closeSheet(); render();
     }
-    if (act === 'menu') menuSheet();
-    if (act === 'lang') { pref.lang = el.dataset.v; savePref(); closeSheet(); render(); }
-    if (act === 'h12') { pref.h12 = el.dataset.v === '1'; savePref(); closeSheet(); render(); }
-    if (act === 'settings') settingsSheet();
-    if (act === 'importJump') { settingsSheet(); setTimeout(() => document.getElementById('import-head')?.scrollIntoView({ behavior: 'smooth' }), 50); }
-    if (act === 'alarmTest') ringOnce();
+    if (act === 'menu') { S.menuOpen = !S.menuOpen; render(); }
+    if (act === 'lang') { pref.lang = el.dataset.v; savePref(); S.menuOpen = false; render(); }
+    if (act === 'h12') { pref.h12 = el.dataset.v === '1'; savePref(); S.menuOpen = false; render(); }
+    if (act === 'settings') { S.menuOpen = false; settingsSheet(); }
+    if (act === 'importJump') { S.menuOpen = false; settingsSheet(); setTimeout(() => document.getElementById('import-head')?.scrollIntoView({ behavior: 'smooth' }), 50); }
+    if (act === 'alarmTest') { S.menuOpen = false; ringOnce(); setTimeout(render, 80); }
     if (act === 'alarmToggle') { pref.alarm = pref.alarm === false; savePref(); render(); }
     if (act === 'alarmStop') { alarmState.snoozeUntil = Date.now() + 5 * 6e4; checkAlarm(); }
     if (act === 'alarmSnooze') { alarmState.snoozeUntil = Date.now() + (+el.dataset.m) * 6e4; checkAlarm(); }
@@ -782,6 +856,8 @@ document.addEventListener('click', async e => {
     }
     if (act === 'enablePush') { await enablePush(); settingsSheet(); }
     if (act === 'testPush') { await testPush(); }
+    if (act === 'mlPick') { const i = $('#f-ml'); if (i) i.value = el.dataset.ml; }
+    if (act === 'medPick') { const i = $('#f-note'); if (i) i.value = el.dataset.v; }
     if (act === 'quick') quickSheet(el.dataset.type);
     if (act === 'editRec') { const r = S.records.find(x => x.id === el.dataset.id); if (r) quickSheet(r.type, r); }
     if (act === 'saveRec') saveRec(el.dataset.type, el.dataset.id || null);
